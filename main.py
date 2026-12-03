@@ -1367,11 +1367,17 @@ async def coop_update_driver(request: Request):
     return JSONResponse({"success": True})
 
 # ==========================================
-# ACCOUNT CONFIRMATION (mobile number by SMS, email by email)
+# ACCOUNT CONFIRMATION (mobile number by text, email by email)
 # ==========================================
-# Each confirmation is a link plus a 6-digit code. Tapping the link confirms right away, and the
-# app or web page that is waiting notices by itself (it checks /api/confirm/status every few
-# seconds). The code is a backup for when a link is blocked or opens on another device.
+# Mobile number: the person texts a short code ("MAXSEAT 482913") to our phone. That phone is an
+# Android phone running the free "SMS Gateway for Android" app, which passes every text it gets to
+# /api/sms/incoming. The number is confirmed when the text came FROM the number on the account,
+# so nobody can confirm a number they don't have. The app or web page that is waiting notices by
+# itself (it checks /api/confirm/status every few seconds).
+# Backup: we text them a 6-digit code from the same phone and they type it in.
+# No links in texts: Philippine telcos block texts that have links.
+#
+# Email: a link plus a 6-digit code. Tapping the link confirms right away.
 #
 # Who confirms what:
 #   passenger (mobile app)                      mobile number + email, right after sign-up
@@ -1380,38 +1386,49 @@ async def coop_update_driver(request: Request):
 # Changing the number or email later asks for a new confirmation.
 #
 # Vercel settings:
-#   M360_APP_KEY, M360_APP_SECRET   from the m360 Client Dashboard (API menu)
-#   M360_SENDER                     the sender name m360 approved for you (default "MaxSeat")
-#   CONFIRM_ACCOUNTS=off            turns confirmation off everywhere (emergency switch)
-#   PUBLIC_URL                      the site address used in links (default: the address in use)
-# Until the M360 keys are added, SMS runs in TEST MODE: nothing is texted, and the link and code
-# are shown on screen instead so everything can be tried. Email works the same way when no
+#   SMSGATE_USERNAME, SMSGATE_PASSWORD   from the SMS Gateway app: Home tab, Cloud server
+#   SMSGATE_NUMBER                       the number of the SIM inside that phone (people text this)
+#   SMSGATE_SIGNING_KEY                  from the SMS Gateway app: Settings > Webhooks > Signing Key
+#   CONFIRM_ACCOUNTS=off                 turns confirmation off everywhere (emergency switch)
+#   PUBLIC_URL                           the site address used in email links (default: the address in use)
+# Then run tools/sms_gateway.py once so the phone sends its texts here.
+# Until those are set, texting runs in TEST MODE: nothing is texted, the code is shown on screen,
+# and a "pretend I texted" button stands in for the real text. Email works the same way when no
 # email sender is set up.
-M360_APP_KEY      = os.environ.get("M360_APP_KEY", "").strip()
-M360_APP_SECRET   = os.environ.get("M360_APP_SECRET", "").strip()
-M360_SENDER       = os.environ.get("M360_SENDER", "MaxSeat").strip()[:11]
-M360_URL          = "https://api.m360.com.ph/v3/api/broadcast"
-CONFIRM_ON        = os.environ.get("CONFIRM_ACCOUNTS", "on").strip().lower() not in ("off", "0", "false", "no")
-PUBLIC_URL        = os.environ.get("PUBLIC_URL", "").strip().rstrip("/")
+SMSGATE_API         = os.environ.get("SMSGATE_URL", "https://api.sms-gate.app/3rdparty/v1").strip().rstrip("/")
+SMSGATE_USERNAME    = os.environ.get("SMSGATE_USERNAME", "").strip()
+SMSGATE_PASSWORD    = os.environ.get("SMSGATE_PASSWORD", "").strip()
+SMSGATE_NUMBER      = os.environ.get("SMSGATE_NUMBER", "").strip()
+SMSGATE_SIGNING_KEY = os.environ.get("SMSGATE_SIGNING_KEY", "").strip()
+CONFIRM_ON          = os.environ.get("CONFIRM_ACCOUNTS", "on").strip().lower() not in ("off", "0", "false", "no")
+PUBLIC_URL          = os.environ.get("PUBLIC_URL", "").strip().rstrip("/")
 
-CONFIRM_LINK_MIN  = 30          # a link and code stay good for 30 minutes
+CONFIRM_LINK_MIN  = 30          # a code or link stays good for 30 minutes
 CONFIRM_WAIT_S    = 60          # wait between sends
-CONFIRM_PER_HOUR  = 5           # sends per hour per account and channel (each SMS costs money)
+CONFIRM_PER_HOUR  = 5           # sends per hour per account and channel
 CONFIRM_TRIES     = 5           # wrong codes allowed per send
+TEXTIN_WORD       = "MAXSEAT"   # what people text us: "MAXSEAT 482913"
+TEXTIN_PER_HOUR   = 10          # new text-in codes per hour per account
 
 _confirm_links = TokenStore("confirm")       # hash of the link token -> what it confirms
 _confirm_last  = TokenStore("confirmlast")   # "username|channel" -> latest send for that account
+_textin        = TokenStore("textin")        # "ti:<code>" -> which account and number a texted code confirms
 
 WEB_ROLES = ("admin", "ltfrb", "cooperative", "driver")
 
 def sms_ready() -> bool:
-    return bool(M360_APP_KEY and M360_APP_SECRET)
+    """We can send texts from our phone."""
+    return bool(SMSGATE_USERNAME and SMSGATE_PASSWORD)
+
+def textin_ready() -> bool:
+    """People can text our phone, and its texts reach us signed."""
+    return bool(ph_mobile(SMSGATE_NUMBER) and SMSGATE_SIGNING_KEY)
 
 def email_ready() -> bool:
     return bool(GOOGLE_SCRIPT_URL or RESEND_API_KEY or GMAIL_APP_PASSWORD)
 
 def ph_mobile(value) -> str:
-    """A Philippine mobile number as 639XXXXXXXXX (what m360 expects), or "" if it isn't one.
+    """A Philippine mobile number as 639XXXXXXXXX, or "" if it isn't one.
     Accepts 0917 123 4567, 917-123-4567, +63 917 123 4567, 639171234567."""
     digits = re.sub(r"\D", "", str(value or ""))
     if digits.startswith("63"):
@@ -1462,25 +1479,26 @@ def site_url(request: Request) -> str:
     return f"{proto}://{host}"
 
 async def send_sms(msisdn: str, text: str) -> dict:
-    """One text through m360. Returns {"success": bool, "reason": str}."""
+    """One text from our phone, through SMS Gateway for Android. Returns {"success": bool, "reason": str}.
+    The phone sends it within seconds when it's online; if it's off, the text is dropped after
+    the code expires instead of arriving late."""
     try:
         async with httpx.AsyncClient(timeout=15) as client:
-            resp = await client.post(M360_URL, json={
-                "app_key": M360_APP_KEY, "app_secret": M360_APP_SECRET,
-                "msisdn": msisdn, "content": text, "shortcode_mask": M360_SENDER,
-                "rcvd_transid": secrets.token_hex(8), "is_intl": False,
+            resp = await client.post(f"{SMSGATE_API}/messages", auth=(SMSGATE_USERNAME, SMSGATE_PASSWORD), json={
+                "textMessage": {"text": text}, "phoneNumbers": ["+" + msisdn],
+                "ttl": CONFIRM_LINK_MIN * 60, "withDeliveryReport": False,
             })
-        if resp.status_code in (200, 201):
+        if resp.status_code in (200, 201, 202):
             return {"success": True}
-        print(f"[SMS] m360 error {resp.status_code}: {resp.text[:300]}")
+        print(f"[SMS] gateway error {resp.status_code}: {resp.text[:300]}")
         try:
             reason = resp.json().get("message") or resp.text[:200]
         except ValueError:
             reason = resp.text[:200]
-        return {"success": False, "reason": f"m360: {reason}"}
+        return {"success": False, "reason": f"SMS gateway: {reason}"}
     except Exception as e:
-        print(f"[SMS] m360 call failed: {e}")
-        return {"success": False, "reason": f"Could not reach m360: {e}"}
+        print(f"[SMS] gateway call failed: {e}")
+        return {"success": False, "reason": f"Could not reach the SMS gateway: {e}"}
 
 def _confirm_email_html(name: str, link: str, code: str) -> str:
     n, l, c = _html.escape(name), _html.escape(link), _html.escape(code)
@@ -1500,9 +1518,19 @@ def _confirm_email_html(name: str, link: str, code: str) -> str:
       </div>
     </div>"""
 
+def _set_mobile(username: str, user: dict, target) -> tuple:
+    """Save a new or corrected mobile number. Returns an (error body, status) or None."""
+    num = ph_mobile(target)
+    if not num:
+        return {"error": "Enter a Philippine mobile number, like 0917 123 4567."}, 400
+    if local_mobile(num) != user.get("mobile"):
+        user["mobile"] = local_mobile(num)
+        db_save_user(username, user)
+    return None
+
 async def start_confirm(request: Request, username: str, channel: str, target: str = None) -> tuple:
-    """Send a confirmation link + code. target (optional) replaces the number or email first.
-    Returns (body, status_code)."""
+    """Send a confirmation code (and, for email, a link). target (optional) replaces the number or
+    email first. Returns (body, status_code)."""
     user = users.get(username)
     if not user:
         return {"error": "Account not found."}, 404
@@ -1513,12 +1541,9 @@ async def start_confirm(request: Request, username: str, channel: str, target: s
 
     if target is not None:                       # new or corrected number / email
         if channel == "mobile":
-            num = ph_mobile(target)
-            if not num:
-                return {"error": "Enter a Philippine mobile number, like 0917 123 4567."}, 400
-            if local_mobile(num) != user.get("mobile"):
-                user["mobile"] = local_mobile(num)
-                db_save_user(username, user)
+            err = _set_mobile(username, user, target)
+            if err:
+                return err
         else:
             em = clean_email(target)
             if not em:
@@ -1562,11 +1587,11 @@ async def start_confirm(request: Request, username: str, channel: str, target: s
 
     test = (channel == "mobile" and not sms_ready()) or (channel == "email" and not email_ready())
     if test:
-        body["test"] = {"link": link, "code": code}
-        print(f"[CONFIRM] TEST MODE {channel} for {username}: {link} code {code}")
+        body["test"] = {"code": code} if channel == "mobile" else {"link": link, "code": code}
+        print(f"[CONFIRM] TEST MODE {channel} for {username}: code {code}")
     elif channel == "mobile":
-        res = await send_sms(dest, f"MaxSeat: tap to confirm your number {link} or enter code {code}. "
-                                   f"Expires in {CONFIRM_LINK_MIN} min.")
+        res = await send_sms(dest, f"Your MaxSeat code is {code}. Type it in MaxSeat to confirm your number. "
+                                   f"It expires in {CONFIRM_LINK_MIN} minutes. Don't share it.")
         if not res.get("success"):
             _confirm_last[last_key] = {**_confirm_last.get(last_key, {}), "sent": 0}
             return {"error": "We couldn't send the text right now. Please try again in a minute.",
@@ -1599,10 +1624,16 @@ def confirm_status(username: str) -> dict:
     user = users.get(username) or {}
     need = needs_confirm(user)
     num, em = ph_mobile(user.get("mobile")), clean_email(user.get("email"))
-    return {"needs": need, "done": not (need["mobile"] or need["email"]),
-            "mobile": local_mobile(num) if num else "", "mobile_masked": mask_mobile(num) if num else "",
-            "email": em, "email_masked": mask_email(em) if em else "",
-            "role": user.get("role"), "test_sms": not sms_ready(), "test_email": not email_ready()}
+    out = {"needs": need, "done": not (need["mobile"] or need["email"]),
+           "mobile": local_mobile(num) if num else "", "mobile_masked": mask_mobile(num) if num else "",
+           "email": em, "email_masked": mask_email(em) if em else "",
+           "role": user.get("role"), "test_sms": not sms_ready(), "test_textin": not textin_ready(),
+           "test_email": not email_ready()}
+    if need["mobile"]:
+        last = _confirm_last.get(f"{username}|textin", {}) or {}
+        if last.get("wrong") and last.get("dest") == num:
+            out["textin_wrong"] = last["wrong"]           # they texted from a different number
+    return out
 
 def _confirm_account(request: Request):
     """Who is asking: the app's Bearer token (passenger or enforcer) or the web login cookie."""
@@ -1723,6 +1754,133 @@ async def confirm_link(request: Request, token: str):
     role = (users.get(rec["username"]) or {}).get("role") if rec else None
     return templates.TemplateResponse(request=request, name="confirmed.html",
                                       context={"state": state, "what": what, "web": role in WEB_ROLES})
+
+# --- Text us to confirm ("MAXSEAT 482913" to our phone) ---
+def start_textin(username: str, target=None) -> tuple:
+    """The code this account should text us, and where to. The same code is kept while it's
+    still good, so the screen doesn't change under the person. Returns (body, status_code)."""
+    user = users.get(username)
+    if not user:
+        return {"error": "Account not found."}, 404
+    if target is not None:
+        err = _set_mobile(username, user, target)
+        if err:
+            return err
+    dest = ph_mobile(user.get("mobile"))
+    if not dest:
+        return {"error": "Add your mobile number first."}, 400
+    if not needs_confirm(user)["mobile"]:
+        return {"ok": True, "already": True}, 200
+
+    now      = time.time()
+    last_key = f"{username}|textin"
+    last     = _confirm_last.get(last_key, {}) or {}
+    rec      = _textin.get(last.get("key")) if last.get("key") else None
+    if not (rec and rec.get("username") == username and rec.get("dest") == dest
+            and now < rec.get("expires", 0) - 5 * 60):
+        hour = [t for t in last.get("hour", []) if now - t < 3600]
+        if len(hour) >= TEXTIN_PER_HOUR:
+            return {"error": "Too many tries. Please wait an hour and try again."}, 429
+        if last.get("key"):
+            _textin.pop(last["key"], None)                # only the newest code works
+        for _ in range(10):
+            key = f"ti:{secrets.randbelow(1_000_000):06d}"
+            if not _textin.get(key):
+                break
+        _textin[key] = {"username": username, "dest": dest, "expires": now + CONFIRM_LINK_MIN * 60}
+        last = {"key": key, "dest": dest, "hour": hour + [now]}
+        _confirm_last[last_key] = last
+
+    code = last["key"][3:]
+    gw   = ph_mobile(SMSGATE_NUMBER)
+    body = {"ok": True, "code": code, "text": f"{TEXTIN_WORD} {code}",
+            "from": local_mobile(dest), "from_masked": mask_mobile(dest),
+            "to": local_mobile(gw) if gw else "", "to_intl": ("+" + gw) if gw else "",
+            "expires_min": CONFIRM_LINK_MIN, "test": not textin_ready()}
+    if last.get("wrong"):
+        body["wrong_sender"] = last["wrong"]
+    return body, 200
+
+def apply_textin(message, sender, ip: str = "sms") -> str:
+    """A text reached our phone. Confirm the account whose code it holds, if it came from that
+    account's number. Returns what happened (for the logs)."""
+    m   = re.search(r"(?<!\d)(\d{6})(?!\d)", str(message or ""))
+    num = ph_mobile(sender)
+    if not m or not num:
+        return "no code"
+    key = f"ti:{m.group(1)}"
+    rec = _textin.get(key)
+    if not rec or time.time() > rec.get("expires", 0):
+        return "unknown or expired code"
+    if num != rec.get("dest"):
+        last_key = f"{rec['username']}|textin"
+        last = _confirm_last.get(last_key, {}) or {}
+        if last.get("key") == key:
+            _confirm_last[last_key] = {**last, "wrong": mask_mobile(num)}
+        return "texted from a different number"
+    if not _mark_confirmed({"username": rec["username"], "channel": "mobile", "dest": rec["dest"]}):
+        return "number changed"
+    _textin.pop(key, None)
+    log_audit(rec["username"], "CONFIRMED: mobile (texted us)", ip, "green")
+    return "confirmed"
+
+@app.post("/api/confirm/textin")
+async def confirm_textin(request: Request):
+    username = _confirm_account(request)
+    if not username:
+        return JSONResponse({"error": "Please sign in again."}, status_code=401)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    target = data.get("target")
+    body, status = start_textin(username, str(target) if target not in (None, "") else None)
+    return JSONResponse(body, status_code=status)
+
+@app.post("/api/confirm/textin/test")
+async def confirm_textin_test(request: Request):
+    """TEST MODE only (phone not set up yet): acts as if the person texted us from their number."""
+    if textin_ready():
+        return JSONResponse({"error": "Texting is set up. Send the real text."}, status_code=403)
+    username = _confirm_account(request)
+    if not username:
+        return JSONResponse({"error": "Please sign in again."}, status_code=401)
+    last = _confirm_last.get(f"{username}|textin", {}) or {}
+    if not last.get("key"):
+        return JSONResponse({"error": "No code yet."}, status_code=400)
+    result = apply_textin(f"{TEXTIN_WORD} {last['key'][3:]}", last.get("dest"), "test mode")
+    print(f"[SMS] TEST MODE text from {username}: {result}")
+    return JSONResponse({"ok": result == "confirmed", "result": result, **confirm_status(username)})
+
+@app.post("/api/sms/incoming")
+async def sms_incoming(request: Request):
+    """Our phone (SMS Gateway for Android) posts every text it gets here, signed with
+    SMSGATE_SIGNING_KEY so nobody else can fake one."""
+    raw = await request.body()
+    if not SMSGATE_SIGNING_KEY:
+        return JSONResponse({"error": "Texting isn't set up."}, status_code=503)
+    sig = request.headers.get("x-signature", "").strip().lower()
+    ts  = request.headers.get("x-timestamp", "").strip()
+    try:
+        fresh = abs(time.time() - int(ts)) <= 300
+    except ValueError:
+        fresh = False
+    good = hmac.new(SMSGATE_SIGNING_KEY.encode(), raw + ts.encode(), hashlib.sha256).hexdigest()
+    if not fresh or not hmac.compare_digest(good, sig):
+        print("[SMS] incoming text refused: bad or old signature")
+        return JSONResponse({"error": "Bad signature."}, status_code=401)
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return JSONResponse({"ok": True, "ignored": "not JSON"})
+    if not isinstance(data, dict) or data.get("event") != "sms:received":
+        return JSONResponse({"ok": True, "ignored": (data or {}).get("event") if isinstance(data, dict) else None})
+    p = data.get("payload") or {}
+    sender = p.get("sender") or p.get("phoneNumber")
+    result = apply_textin(p.get("message"), sender, "sms")
+    print(f"[SMS] text from {mask_mobile(ph_mobile(sender)) or 'unknown'}: {result}")
+    return JSONResponse({"ok": True})
 
 # ==========================================
 # MOBILE API  (React Native — Field Enforcer)
