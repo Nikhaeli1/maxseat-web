@@ -917,7 +917,24 @@ async def fleet(request: Request):
 @app.get("/user_management", response_class=HTMLResponse)
 async def user_management(request: Request):
     if get_role(request) != 'admin': return RedirectResponse(url="/dashboard", status_code=302)
-    return TR(request, "admin/user_management.html", {"role": "admin", "users_db": users, "messages": get_flash(request)})
+    # A few extras for each account card: the driver's PUV, a co-op's fleet size,
+    # whether the mobile number is confirmed, and when the account was made.
+    extras = {}
+    for uname, u in users.items():
+        num = ph_mobile(u.get("mobile"))
+        x = {"mobile_ok": bool(num) and num == u.get("mobile_confirmed"), "joined": ""}
+        try:
+            x["joined"] = datetime.datetime.fromisoformat(str(u.get("created_at", ""))).strftime("%b %d, %Y").replace(" 0", " ")
+        except ValueError:
+            pass
+        if u.get("role") == "driver":
+            puv = find_driver_puv(uname)
+            x["puv"] = puv.get("plate", "") if puv else ""
+        elif u.get("role") == "cooperative":
+            x["fleet"] = len(get_coop_puvs(uname))
+        extras[uname] = x
+    return TR(request, "admin/user_management.html", {"role": "admin", "users_db": users, "extras": extras,
+                                                      "messages": get_flash(request)})
 
 # --- ACCOUNTS: one way to create them ---
 # Who creates what:
