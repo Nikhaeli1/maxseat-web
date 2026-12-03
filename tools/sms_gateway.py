@@ -1,24 +1,21 @@
 """
-sms_gateway.py - connect the MaxSeat texting phone to the website.
+sms_gateway.py - check the MaxSeat texting phone.
 
 The phone is an Android phone with a SIM, running the free "SMS Gateway for Android" app
-(https://sms-gate.app) in Cloud server mode. People confirm their number by texting it
-"MAXSEAT 123456". This script tells the phone to pass every text it gets to the website,
-and can send a test text.
+(https://sms-gate.app) in Cloud server mode. The website hands it the 6-digit confirmation
+codes, and the phone texts them to people.
 
 Your username and password are on the app's Home tab (Cloud server section).
+If your username starts with a dash, write it as --user=-ABCDE (with the = sign).
 
-    py sms_gateway.py --user USERNAME --pass PASSWORD
-        connects the phone to the website (safe to run again)
-
-    py sms_gateway.py --user USERNAME --pass PASSWORD --test 09171234567
+    py sms_gateway.py --user=USERNAME --pass=PASSWORD --test 09171234567
         texts that number from the phone, to check it can send
 
-    py sms_gateway.py --user USERNAME --pass PASSWORD --list
-        shows where the phone sends its texts
+    py sms_gateway.py --user=USERNAME --pass=PASSWORD --list
+        shows where the phone forwards texts it RECEIVES (not needed for MaxSeat)
 
-    py sms_gateway.py --user USERNAME --pass PASSWORD --remove
-        stops sending texts to the website
+    py sms_gateway.py --user=USERNAME --pass=PASSWORD --remove
+        stops the phone forwarding received texts to the website (an older setup used this)
 
 Only uses Python's built-in modules. Works on Windows, Mac and Linux.
 """
@@ -69,16 +66,14 @@ def ph_number(value):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Connect the MaxSeat texting phone to the website.")
+    ap = argparse.ArgumentParser(description="Check the MaxSeat texting phone.")
     ap.add_argument("--user", required=True, help="username from the app's Home tab")
     ap.add_argument("--pass", dest="password", required=True, help="password from the app's Home tab")
     ap.add_argument("--site", default=SITE, help=f"website address (default {SITE})")
     ap.add_argument("--test", metavar="NUMBER", help="send a test text to this number")
-    ap.add_argument("--list", action="store_true", help="show where the phone sends its texts")
-    ap.add_argument("--remove", action="store_true", help="stop sending texts to the website")
+    ap.add_argument("--list", action="store_true", help="show where the phone forwards received texts")
+    ap.add_argument("--remove", action="store_true", help="stop forwarding received texts to the website")
     a = ap.parse_args()
-
-    target = a.site.rstrip("/") + "/api/sms/incoming"
 
     if a.test:
         num = ph_number(a.test)
@@ -89,42 +84,26 @@ def main():
             "phoneNumbers": [num], "ttl": 600,
         })
         print(f"Sent. A text should reach {num} within a minute.")
-        print("If it doesn't: open the app on the phone, check it says Online, and check the SIM has load.")
+        print("If it doesn't: open the app on the phone, check the service is running, and check the SIM has load.")
         return
 
-    _, hooks = call("GET", "/webhooks", a.user, a.password)
-    hooks = hooks or []
-
-    if a.list:
-        if not hooks:
-            print("The phone isn't sending texts anywhere yet.")
-        for h in hooks:
-            mark = "  <- MaxSeat" if h.get("url") == target else ""
-            print(f"{h.get('event'):<16} {h.get('url')}{mark}")
-        return
-
-    ours = [h for h in hooks if h.get("url") == target and h.get("event") == "sms:received"]
-
-    if a.remove:
+    if a.list or a.remove:
+        _, hooks = call("GET", "/webhooks", a.user, a.password)
+        hooks = hooks or []
+        target = a.site.rstrip("/") + "/api/sms/incoming"
+        if a.list:
+            if not hooks:
+                print("The phone isn't forwarding received texts anywhere. That's fine for MaxSeat.")
+            for h in hooks:
+                print(f"{h.get('event'):<16} {h.get('url')}")
+            return
+        ours = [h for h in hooks if h.get("url") == target]
         for h in ours:
             call("DELETE", f"/webhooks/{h['id']}", a.user, a.password)
-        print("Removed." if ours else "Nothing to remove.")
+        print("Removed. The phone no longer forwards received texts." if ours else "Nothing to remove.")
         return
 
-    if ours:
-        print(f"Already connected. The phone sends its texts to {target}")
-    else:
-        call("POST", "/webhooks", a.user, a.password, {"url": target, "event": "sms:received"})
-        print(f"Connected. The phone now sends its texts to {target}")
-    print()
-    print("Last steps, if not done yet:")
-    print("  1. In the app on the phone: Settings > Webhooks > Signing Key. Copy it.")
-    print("  2. In Vercel > Settings > Environment Variables, add:")
-    print("       SMSGATE_USERNAME     (from the app's Home tab)")
-    print("       SMSGATE_PASSWORD     (from the app's Home tab)")
-    print("       SMSGATE_NUMBER       (the number of the SIM in the phone)")
-    print("       SMSGATE_SIGNING_KEY  (from step 1)")
-    print("  3. Redeploy. The yellow test-mode boxes go away.")
+    print("Add --test 09XXXXXXXXX to send a test text. Run with -h to see all options.")
 
 
 if __name__ == "__main__":
