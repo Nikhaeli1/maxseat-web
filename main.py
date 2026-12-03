@@ -1400,6 +1400,7 @@ SMSGATE_USERNAME    = os.environ.get("SMSGATE_USERNAME", "").strip()
 SMSGATE_PASSWORD    = os.environ.get("SMSGATE_PASSWORD", "").strip()
 SMSGATE_NUMBER      = os.environ.get("SMSGATE_NUMBER", "").strip()
 SMSGATE_SIGNING_KEY = os.environ.get("SMSGATE_SIGNING_KEY", "").strip()
+SMSGATE_AGENT       = "MaxSeat-Alert/1.0"   # the gateway (behind Cloudflare) refuses default library names
 CONFIRM_ON          = os.environ.get("CONFIRM_ACCOUNTS", "on").strip().lower() not in ("off", "0", "false", "no")
 PUBLIC_URL          = os.environ.get("PUBLIC_URL", "").strip().rstrip("/")
 
@@ -1484,7 +1485,8 @@ async def send_sms(msisdn: str, text: str) -> dict:
     the code expires instead of arriving late."""
     try:
         async with httpx.AsyncClient(timeout=15) as client:
-            resp = await client.post(f"{SMSGATE_API}/messages", auth=(SMSGATE_USERNAME, SMSGATE_PASSWORD), json={
+            resp = await client.post(f"{SMSGATE_API}/messages", auth=(SMSGATE_USERNAME, SMSGATE_PASSWORD),
+                                     headers={"User-Agent": SMSGATE_AGENT, "Accept": "application/json"}, json={
                 "textMessage": {"text": text}, "phoneNumbers": ["+" + msisdn],
                 "ttl": CONFIRM_LINK_MIN * 60, "withDeliveryReport": False,
             })

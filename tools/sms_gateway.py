@@ -32,6 +32,9 @@ import urllib.request
 
 API = "https://api.sms-gate.app/3rdparty/v1"
 SITE = "https://maxseat-final.vercel.app"
+# The SMS Gateway server (behind Cloudflare) refuses Python's default "Python-urllib" name
+# with "error code: 1010", so say who we are instead.
+AGENT = "MaxSeat-Alert/1.0 (sms-gateway setup)"
 
 
 def call(method, path, user, password, body=None):
@@ -39,6 +42,8 @@ def call(method, path, user, password, body=None):
     req = urllib.request.Request(API + path, data=data, method=method)
     token = base64.b64encode(f"{user}:{password}".encode()).decode()
     req.add_header("Authorization", "Basic " + token)
+    req.add_header("User-Agent", AGENT)
+    req.add_header("Accept", "application/json")
     if data is not None:
         req.add_header("Content-Type", "application/json")
     try:
