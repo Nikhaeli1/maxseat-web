@@ -231,9 +231,15 @@
           <i class="fa-regular fa-user"></i>No {{ label | lower }} yet
         </div>
         {% endfor %}
+        {% if rkey in ('ltfrb', 'cooperative') %}
         <button class="um-add-btn" onclick="showCreate({{ rkey|js }})">
-          <i class="fa-solid fa-plus"></i> Add {{ rkey }}
+          <i class="fa-solid fa-plus"></i> Add {{ 'LTFRB admin' if rkey == 'ltfrb' else 'cooperative' }}
         </button>
+        {% elif rkey == 'enforcer' %}
+        <div class="um-col-readonly-notice"><i class="fa-solid fa-landmark" style="flex-shrink:0;"></i> LTFRB admins add enforcers</div>
+        {% elif rkey == 'driver' %}
+        <div class="um-col-readonly-notice"><i class="fa-solid fa-building" style="flex-shrink:0;"></i> Cooperatives add their drivers</div>
+        {% endif %}
       </div>
     </div>
     {% endfor %}
@@ -299,33 +305,18 @@
   <div class="page-row" style="margin-bottom:28px;">
     <div>
       <h1 class="page-title">Add a new user</h1>
-      <p class="page-subtitle">Choose a role · the ID and password will be generated automatically</p>
+      <p class="page-subtitle">LTFRB admins and cooperatives. LTFRB admins add enforcers, and cooperatives add their own drivers.</p>
     </div>
   </div>
 
   <!-- Step 1 — Role picker -->
   <div class="card" style="padding:24px 28px;margin-bottom:22px;">
     <div class="cu-section-title"><span class="cu-step-num">1</span> Choose a role</div>
-    <div class="cu-role-grid">
-      <div class="cu-role-card" data-r="admin" onclick="cuPickRole('admin')">
-        <div class="cu-role-icon"><i class="fa-solid fa-shield"></i></div>
-        <div class="cu-role-name">System admin</div>
-        <div class="cu-role-desc">Full access to everything</div>
-      </div>
+    <div class="cu-role-grid" style="grid-template-columns:repeat(2,minmax(0,1fr));max-width:520px;">
       <div class="cu-role-card" data-r="ltfrb" onclick="cuPickRole('ltfrb')">
         <div class="cu-role-icon"><i class="fa-solid fa-landmark"></i></div>
         <div class="cu-role-name">LTFRB admin</div>
         <div class="cu-role-desc">LTFRB web portal</div>
-      </div>
-      <div class="cu-role-card" data-r="enforcer" onclick="cuPickRole('enforcer')">
-        <div class="cu-role-icon"><i class="fa-solid fa-shield-halved"></i></div>
-        <div class="cu-role-name">Field enforcer</div>
-        <div class="cu-role-desc">Mobile app</div>
-      </div>
-      <div class="cu-role-card" data-r="driver" onclick="cuPickRole('driver')">
-        <div class="cu-role-icon"><i class="fa-solid fa-steering-wheel"></i></div>
-        <div class="cu-role-name">Driver</div>
-        <div class="cu-role-desc">Vehicle &amp; sensor data</div>
       </div>
       <div class="cu-role-card" data-r="cooperative" onclick="cuPickRole('cooperative')">
         <div class="cu-role-icon"><i class="fa-solid fa-building"></i></div>
@@ -333,11 +324,8 @@
         <div class="cu-role-desc">Fleet management</div>
       </div>
     </div>
-    <div class="cu-hint cu-hint-admin"       id="cu-hint-admin">       <i class="fa-solid fa-circle-info"></i> System admins have full access to all data, users, and configuration. Create these accounts carefully.</div>
-    <div class="cu-hint cu-hint-ltfrb"       id="cu-hint-ltfrb">       <i class="fa-solid fa-circle-info"></i> LTFRB admins use the LTFRB web portal: violations, passenger reports, dispatch, citations and reports. They can also add field enforcer accounts.</div>
-    <div class="cu-hint cu-hint-enforcer"    id="cu-hint-enforcer">    <i class="fa-solid fa-circle-info"></i> Field enforcers sign in on the MaxSeat mobile app to respond to violations and passenger reports. LTFRB admins can add these accounts too.</div>
-    <div class="cu-hint cu-hint-driver"      id="cu-hint-driver">      <i class="fa-solid fa-circle-info"></i> Drivers access the vehicle dashboard to track passengers and sensor readings. You can assign a vehicle after creating the account.</div>
-    <div class="cu-hint cu-hint-cooperative" id="cu-hint-cooperative"> <i class="fa-solid fa-circle-info"></i> Cooperative accounts manage their own fleet and drivers, view violations, and generate compliance reports.</div>
+    <div class="cu-hint cu-hint-ltfrb"       id="cu-hint-ltfrb">       <i class="fa-solid fa-circle-info"></i> LTFRB admins use the LTFRB web portal: violations, passenger reports, dispatch, citations and reports. They add the field enforcer accounts.</div>
+    <div class="cu-hint cu-hint-cooperative" id="cu-hint-cooperative"> <i class="fa-solid fa-circle-info"></i> Cooperative accounts manage their own fleet, add their own driver accounts, view violations, and generate compliance reports.</div>
   </div>
 
   <!-- Step 2 — Details form -->
@@ -372,20 +360,6 @@
       </div>
     </div>
 
-    <!-- Admin fields -->
-    <div class="cu-role-fields" id="rf-admin">
-      <div class="cu-grid-2" style="margin-bottom:16px;">
-        <div class="form-group" style="margin-bottom:0;">
-          <label class="form-label">Email address</label>
-          <input id="f-admin-email" type="email" class="form-control" placeholder="admin@maxseat.ph">
-        </div>
-        <div class="form-group" style="margin-bottom:0;">
-          <label class="form-label">Department</label>
-          <input id="f-department" type="text" class="form-control" placeholder="e.g. Central Command">
-        </div>
-      </div>
-    </div>
-
     <!-- LTFRB admin fields -->
     <div class="cu-role-fields" id="rf-ltfrb">
       <div class="cu-grid-2" style="margin-bottom:16px;">
@@ -402,56 +376,8 @@
           <input id="f-ltfrb-email" type="email" class="form-control" placeholder="name@ltfrb.gov.ph">
         </div>
         <div class="form-group" style="margin-bottom:0;">
-          <label class="form-label">Mobile number</label>
-          <input id="f-ltfrb-mobile" type="text" class="form-control" placeholder="0917-xxx-xxxx">
-        </div>
-      </div>
-    </div>
-
-    <!-- Enforcer fields -->
-    <div class="cu-role-fields" id="rf-enforcer">
-      <div class="cu-grid-2" style="margin-bottom:16px;">
-        <div class="form-group" style="margin-bottom:0;">
-          <label class="form-label">Badge number</label>
-          <input id="f-badge" type="text" class="form-control" placeholder="PNP-CDO-001">
-        </div>
-        <div class="form-group" style="margin-bottom:0;">
-          <label class="form-label">Precinct / station</label>
-          <input id="f-precinct" type="text" class="form-control" placeholder="CDO Central Station">
-        </div>
-        <div class="form-group" style="margin-bottom:0;">
-          <label class="form-label">Email</label>
-          <input id="f-enf-email" type="email" class="form-control" placeholder="officer@pnp.gov.ph">
-        </div>
-        <div class="form-group" style="margin-bottom:0;">
-          <label class="form-label">Mobile number</label>
-          <input id="f-enf-mobile" type="text" class="form-control" placeholder="0917-xxx-xxxx">
-        </div>
-      </div>
-    </div>
-
-    <!-- Driver fields -->
-    <div class="cu-role-fields" id="rf-driver">
-      <div class="cu-grid-2" style="margin-bottom:16px;">
-        <div class="form-group" style="margin-bottom:0;">
-          <label class="form-label">Driver's license no.</label>
-          <input id="f-license" type="text" class="form-control" placeholder="L02-12-000000">
-        </div>
-        <div class="form-group" style="margin-bottom:0;">
-          <label class="form-label">Operator / company</label>
-          <input id="f-operator" type="text" class="form-control" placeholder="Señor Pedro Lines">
-        </div>
-        <div class="form-group" style="margin-bottom:0;">
-          <label class="form-label">Mobile number</label>
-          <input id="f-drv-mobile" type="text" class="form-control" placeholder="0920-xxx-xxxx">
-        </div>
-        <div class="form-group" style="margin-bottom:0;">
-          <label class="form-label">Email address</label>
-          <input id="f-drv-email" type="email" class="form-control" placeholder="driver@example.com">
-        </div>
-        <div class="form-group cu-full" style="margin-bottom:0;">
-          <label class="form-label">Emergency contact</label>
-          <input id="f-emergency" type="text" class="form-control" placeholder="Name (09xx-xxx-xxxx)">
+          <label class="form-label">Mobile number <span style="font-weight:600;text-transform:none;letter-spacing:0;">(we text them their login)</span></label>
+          <input id="f-ltfrb-mobile" type="tel" class="form-control" placeholder="0917 123 4567">
         </div>
       </div>
     </div>
@@ -468,8 +394,8 @@
           <input id="f-position" type="text" class="form-control" placeholder="General Manager">
         </div>
         <div class="form-group" style="margin-bottom:0;">
-          <label class="form-label">Mobile number</label>
-          <input id="f-coop-mobile" type="text" class="form-control" placeholder="0912-xxx-xxxx">
+          <label class="form-label">Mobile number <span style="font-weight:600;text-transform:none;letter-spacing:0;">(we text them their login)</span></label>
+          <input id="f-coop-mobile" type="tel" class="form-control" placeholder="0912 345 6789">
         </div>
         <div class="form-group" style="margin-bottom:0;">
           <label class="form-label">Email</label>
@@ -520,13 +446,12 @@
 
 
 <script>
-/* ── ID number sequences per role ──
-   admin:       2026001, 2026002 …
-   enforcer:    2027001, 2027002 …  (LTFRB officers)
-   driver:      2028001, 2028002 …
+/* ── ID number sequences per role (the server picks the next free one) ──
+   ltfrb:       2031001, 2031002 …
    cooperative: 2029001, 2029002 …
+   The admin creates LTFRB admins and cooperatives only. LTFRB admins add enforcers
+   (/ltfrb/enforcers) and cooperatives add their drivers (/coop/drivers).
 */
-var _prefixes = { admin:'2026', enforcer:'2027', driver:'2028', cooperative:'2029' };
 var _cuRole   = null;
 var _cuId     = null;
 
@@ -580,10 +505,8 @@ function cuPwMode() {
 /* ── view switching ── */
 function showCreate(preRole) {
   _cuRole = null; _cuId = null;
-  ['f-firstname','f-lastname','f-admin-email','f-department','f-own-password',
+  ['f-firstname','f-lastname','f-own-password',
    'f-office','f-ltfrb-position','f-ltfrb-email','f-ltfrb-mobile',
-   'f-badge','f-precinct','f-enf-email','f-enf-mobile',
-   'f-license','f-operator','f-drv-mobile','f-emergency',
    'f-org','f-position','f-coop-email','f-coop-mobile','f-address'
   ].forEach(function(id){ var el=document.getElementById(id); if(el) el.value=''; });
   document.getElementById('f-username').value         = '';
@@ -600,7 +523,7 @@ function showCreate(preRole) {
   document.getElementById('board-view').classList.add('hide');
   document.getElementById('cu-page').classList.add('show');
   window.scrollTo(0,0);
-  if (preRole) cuPickRole(preRole);
+  if (preRole === 'ltfrb' || preRole === 'cooperative') cuPickRole(preRole);
 }
 
 function showBoard() {
@@ -662,25 +585,11 @@ async function cuSubmit() {
   var payload  = { username:_cuId, first_name:first, last_name:last, full_name:first + ' ' + last,
                    role:_cuRole, password:password };
 
-  if (_cuRole === 'admin') {
-    payload.email      = cuVal('f-admin-email');
-    payload.department = cuVal('f-department');
-  } else if (_cuRole === 'ltfrb') {
+  if (_cuRole === 'ltfrb') {
     payload.office   = cuVal('f-office');
     payload.position = cuVal('f-ltfrb-position');
     payload.email    = cuVal('f-ltfrb-email');
     payload.mobile   = cuVal('f-ltfrb-mobile');
-  } else if (_cuRole === 'enforcer') {
-    payload.badge    = cuVal('f-badge');
-    payload.precinct = cuVal('f-precinct');
-    payload.email    = cuVal('f-enf-email');
-    payload.mobile   = cuVal('f-enf-mobile');
-  } else if (_cuRole === 'driver') {
-    payload.license           = cuVal('f-license');
-    payload.operator          = cuVal('f-operator');
-    payload.mobile            = cuVal('f-drv-mobile');
-    payload.email             = cuVal('f-drv-email');
-    payload.emergency_contact = cuVal('f-emergency');
   } else if (_cuRole === 'cooperative') {
     payload.organization = cuVal('f-org');
     payload.position     = cuVal('f-position');
@@ -688,32 +597,22 @@ async function cuSubmit() {
     payload.mobile       = cuVal('f-coop-mobile');
     payload.address      = cuVal('f-address');
   }
+  if (!payload.mobile) { cuShowError('Mobile number is required. We text the login details to it.'); return; }
+  if (!payload.email)  { cuShowError('Email is required for this account.'); return; }
 
   showLoader('Creating account…');
   var res  = await fetch('/api/create_user', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
-  var data = await res.json();
+  var data = await res.json().catch(function () { return {}; });
   hideLoader();
 
   if (data.success) {
-    var notifs   = data.notifications || {};
-    var emailOk  = notifs.email && notifs.email.success;
-    var emailErr = notifs.email && notifs.email.reason ? notifs.email.reason : null;
-    var sentLine;
-    if (emailOk) {
-      sentLine = '<br><span style="color:var(--ok);font-size:12px;"><i class="fa-solid fa-check-circle"></i> Login details sent by email.</span>';
-    } else if (emailErr) {
-      sentLine = '<br><span style="color:var(--danger-ink);font-size:11px;"><i class="fa-solid fa-triangle-exclamation"></i> Email failed: ' + esc(emailErr) + '</span>';
-    } else {
-      sentLine = '<br><span style="color:var(--warn-ink);font-size:12px;"><i class="fa-solid fa-exclamation-circle"></i> No email given. Share the login details with them yourself.</span>';
-    }
-
     await Swal.fire({
       title: 'Account created',
       html:  '<div style="text-align:left;font-size:14px;line-height:1.9;">'
            + '<b>ID / Username:</b> <code style="background:#EEF5F1;padding:2px 7px;border-radius:5px;">' + esc(_cuId) + '</code><br>'
            + '<b>Password:</b> ' + (typedPw ? 'the one you typed' : '<code style="background:#EEF5F1;padding:2px 7px;border-radius:5px;">' + esc(password) + '</code>')
-           + sentLine + '<br><br>'
-           + '<span style="color:#5E6F67;font-size:12px;">' + (_cuRole === 'enforcer' ? 'Enforcers sign in on the MaxSeat mobile app.' : 'They can sign in right away and change the password anytime in Settings.') + '</span>'
+           + '<br>' + loginSentLines(data.notifications) + '<br>'
+           + '<span style="color:#5E6F67;font-size:12px;">They can sign in right away and change the password anytime in Settings.</span>'
            + '</div>',
       icon:'success', confirmButtonColor:'#2F6F5A',
       background:'var(--card-bg)', color:'var(--text-main)'

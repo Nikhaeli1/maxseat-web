@@ -120,11 +120,11 @@
                 <input type="text" class="form-control" id="f-station" placeholder="e.g. Region X, CDO">
             </div>
             <div class="form-group">
-                <label class="form-label" for="f-mobile">Mobile number</label>
-                <input type="text" class="form-control" id="f-mobile" placeholder="09XX-XXX-XXXX">
+                <label class="form-label" for="f-mobile">Mobile number <span style="font-weight:600;text-transform:none;letter-spacing:0;">(we text them their login)</span></label>
+                <input type="tel" class="form-control" id="f-mobile" placeholder="0917 123 4567">
             </div>
             <div class="form-group">
-                <label class="form-label" for="f-email">Email <span style="font-weight:600;text-transform:none;letter-spacing:0;">(we email them their login)</span></label>
+                <label class="form-label" for="f-email">Email <span style="font-weight:600;text-transform:none;letter-spacing:0;">(optional)</span></label>
                 <input type="email" class="form-control" id="f-email" placeholder="name@ltfrb.gov.ph">
             </div>
         </div>
@@ -168,6 +168,7 @@ async function addEnforcer() {
     var ownId = picked('idmode'), ownPw = picked('pwmode');
     if (ownId && !/^[A-Za-z0-9._@-]{3,40}$/.test(v('f-id'))) { popAlert('Check the ID number', 'Use 3 to 40 letters, numbers, dot, dash, underscore or @. No spaces.', 'warning'); return; }
     if (!v('f-first') || !v('f-last')) { popAlert('Name needed', "Type the enforcer's first name and last name.", 'warning'); return; }
+    if (!v('f-mobile')) { popAlert('Mobile number needed', 'We text the login details to the enforcer’s mobile number.', 'warning'); return; }
     if (ownPw && document.getElementById('f-pw').value.length < 6) { popAlert('Password too short', 'Use at least 6 characters.', 'warning'); return; }
     var payload = {
         username: ownId ? v('f-id') : '',
@@ -181,15 +182,14 @@ async function addEnforcer() {
     hideLoader();
     if (!data.success) { popAlert("Couldn't add the enforcer", data.error || 'Please try again.', 'error'); return; }
     closeAdd();
-    var mailed = data.notifications && data.notifications.email && data.notifications.email.success;
     await Swal.fire({
         title: 'Enforcer added', icon: 'success', confirmButtonColor: '#2F6F5A',
         background: 'var(--card-bg)', color: 'var(--text-main)',
         html: '<div style="text-align:left;font-size:14px;line-height:1.9;">'
             + '<b>ID / Username:</b> <code style="background:#EEF5F1;padding:2px 7px;border-radius:5px;">' + esc(data.username) + '</code><br>'
             + '<b>Password:</b> ' + (data.password ? '<code style="background:#EEF5F1;padding:2px 7px;border-radius:5px;">' + esc(data.password) + '</code>' : 'the one you typed')
-            + '<br><span style="color:#5E6F67;font-size:12.5px;">They sign in on the MaxSeat mobile app as <b>Enforcer</b>. '
-            + (mailed ? 'Their login details were emailed to them.' : 'Give them these login details.') + '</span>'
+            + '<br>' + loginSentLines(data.notifications)
+            + '<span style="color:#5E6F67;font-size:12.5px;">They sign in on the MaxSeat mobile app as <b>Enforcer</b>.</span>'
             + '</div>'
     });
     location.reload();

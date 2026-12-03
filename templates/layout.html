@@ -10,6 +10,24 @@
         // Turn any value into safe text before putting it inside HTML. Defined here in <head> so page
         // scripts (maps, popups) can use it while the page is still loading.
         function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+
+        // After an account is created: how its login details were sent (text, and email if any)
+        function loginSentLines(n) {
+            n = n || {};
+            var ok  = function (t) { return '<span style="color:var(--ok);font-size:12.5px;"><i class="fa-solid fa-circle-check"></i> ' + t + '</span><br>'; };
+            var bad = function (t) { return '<span style="color:var(--warn-ink);font-size:12.5px;"><i class="fa-solid fa-triangle-exclamation"></i> ' + t + '</span><br>'; };
+            var out = '';
+            if (n.sms) {
+                if (n.sms.success)   out += ok('Login details texted to ' + esc(n.sms.sent_to) + '.');
+                else if (n.sms.test) out += bad('Texting isn’t set up yet, so nothing was texted. Give them these details yourself.');
+                else                 out += bad('The text to ' + esc(n.sms.sent_to) + ' didn’t go through. Give them these details yourself.');
+            }
+            if (n.email) {
+                if (n.email.success) out += ok('Also emailed to them.');
+                else                 out += bad('The email didn’t go through: ' + esc(n.email.reason || 'unknown error'));
+            }
+            return out || bad('Nothing was sent. Give them these details yourself.');
+        }
     </script>
     <script src="{{ url_for('static', path='js/ws-client.js') }}?v={{ ASSET_V }}"></script>
     <script src="{{ url_for('static', path='js/peek.js') }}?v={{ ASSET_V }}" defer></script>
