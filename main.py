@@ -256,6 +256,10 @@ def _same_site_ok(request: Request) -> bool:
         return True
     if request.url.path.startswith(_TOKEN_PATHS):
         return True
+    # The confirm calls serve both: web (login cookie, checked below) and the app (Bearer token,
+    # which a browser never adds by itself, so it can't be misused from another site)
+    if request.url.path.startswith("/api/confirm/") and request.headers.get("authorization", "").startswith("Bearer "):
+        return True
     origin = request.headers.get("origin")
     if not origin:
         return True                      # not sent by a browser form or script on another site
@@ -562,7 +566,16 @@ def log_audit(actor: str, event: str, ip: str, category: str = "blue"):
     audit_logs.insert(0, entry)
     db_append_audit(entry)
 
+_CONFIRM_FREE_PAGES = ("login.html", "change_password.html", "confirm_mobile.html", "confirmed.html")
+
 def TR(request: Request, name: str, context: dict = None):
+    # Web accounts confirm their mobile number once (and again after changing it) before
+    # any other page opens. Every page is drawn through here, so this one check covers them all.
+    if name not in _CONFIRM_FREE_PAGES and CONFIRM_ON and is_logged_in(request) \
+            and not requires_password_change(request):
+        u = users.get(request.session.get("username"))
+        if u and u.get("role") in WEB_ROLES and needs_confirm(u)["mobile"]:
+            return RedirectResponse(url="/confirm-mobile", status_code=302)
     context = dict(context or {})
     context.setdefault("users_data", users)
     context.setdefault("new_reports", count_new_reports(request))
@@ -595,8 +608,10 @@ def build_credentials_message(full_name: str, username: str, password: str, role
         f"- MaxSeat Alert System"
     )
 
-async def send_email(to_email: str, full_name: str, message: str) -> dict:
-    """Send the login details by email: Gmail when GMAIL_APP_PASSWORD is set, else Resend."""
+async def send_email(to_email: str, full_name: str, message: str,
+                     subject: str = None, html: str = None) -> dict:
+    """Send an email: through the Google Apps Script mailer when it is set up, else Gmail, else Resend.
+    Without subject/html it sends the login-details email; the confirmation emails pass their own."""
     if not to_email:
         return {"success": False, "reason": "No email address provided."}
     if not GOOGLE_SCRIPT_URL and not RESEND_API_KEY and not GMAIL_APP_PASSWORD:
@@ -604,7 +619,7 @@ async def send_email(to_email: str, full_name: str, message: str) -> dict:
 
     safe_msg  = _html.escape(message)             # names and passwords are text, not HTML
     html_body = safe_msg.replace("\n\n", "</p><p>").replace("\n", "<br>")
-    html = f"""
+    html = html or f"""
     <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
       <div style="background:#0f172a;padding:24px 32px;">
         <h2 style="color:#fff;margin:0;font-size:20px;">MaxSeat Alert System</h2>
@@ -623,7 +638,7 @@ async def send_email(to_email: str, full_name: str, message: str) -> dict:
       </div>
     </div>"""
 
-    subject = "MaxSeat Alert: Your Account Credentials"
+    subject = subject or "MaxSeat Alert: Your Account Credentials"
 
     if GOOGLE_SCRIPT_URL:
         try:
@@ -653,7 +668,7 @@ async def send_email(to_email: str, full_name: str, message: str) -> dict:
         msg = EmailMessage()
         msg["From"]    = f"{GMAIL_SENDER_NAME} <{GMAIL_ADDRESS}>"
         msg["To"]      = to_email
-        msg["Subject"] = "MaxSeat Alert: Your Account Credentials"
+        msg["Subject"] = subject
         msg.set_content(message)
         msg.add_alternative(html, subtype="html")
 
@@ -696,7 +711,7 @@ async def send_email(to_email: str, full_name: str, message: str) -> dict:
                 json={
                     "from":    f"{GMAIL_SENDER_NAME} <onboarding@resend.dev>",
                     "to":      [to_email],
-                    "subject": "MaxSeat Alert: Your Account Credentials",
+                    "subject": subject,
                     "text":    message,
                     "html":    html,
                 }
@@ -796,6 +811,17 @@ async def change_password_post(
     request.session.pop('pending_password_change', None)
     log_audit(username, "PASSWORD_CHANGED", request.client.host if request.client else "unknown", "green")
     return RedirectResponse(url="/dashboard", status_code=302)
+
+@app.get("/confirm-mobile", response_class=HTMLResponse)
+async def confirm_mobile_page(request: Request):
+    if not is_logged_in(request):          return RedirectResponse(url="/login", status_code=302)
+    if requires_password_change(request):  return RedirectResponse(url="/change_password", status_code=302)
+    username = request.session.get("username")
+    user = users.get(username, {})
+    if user.get("role") not in WEB_ROLES or not needs_confirm(user)["mobile"]:
+        return RedirectResponse(url="/dashboard", status_code=302)
+    return TR(request, "confirm_mobile.html", {"status": confirm_status(username),
+                                               "full_name": user.get("full_name") or username})
 
 @app.get("/logout")
 async def logout(request: Request):
@@ -1341,6 +1367,364 @@ async def coop_update_driver(request: Request):
     return JSONResponse({"success": True})
 
 # ==========================================
+# ACCOUNT CONFIRMATION (mobile number by SMS, email by email)
+# ==========================================
+# Each confirmation is a link plus a 6-digit code. Tapping the link confirms right away, and the
+# app or web page that is waiting notices by itself (it checks /api/confirm/status every few
+# seconds). The code is a backup for when a link is blocked or opens on another device.
+#
+# Who confirms what:
+#   passenger (mobile app)                      mobile number + email, right after sign-up
+#   enforcer (mobile app)                       mobile number, on first sign-in
+#   admin, ltfrb, cooperative, driver (web)     mobile number, on first sign-in
+# Changing the number or email later asks for a new confirmation.
+#
+# Vercel settings:
+#   M360_APP_KEY, M360_APP_SECRET   from the m360 Client Dashboard (API menu)
+#   M360_SENDER                     the sender name m360 approved for you (default "MaxSeat")
+#   CONFIRM_ACCOUNTS=off            turns confirmation off everywhere (emergency switch)
+#   PUBLIC_URL                      the site address used in links (default: the address in use)
+# Until the M360 keys are added, SMS runs in TEST MODE: nothing is texted, and the link and code
+# are shown on screen instead so everything can be tried. Email works the same way when no
+# email sender is set up.
+M360_APP_KEY      = os.environ.get("M360_APP_KEY", "").strip()
+M360_APP_SECRET   = os.environ.get("M360_APP_SECRET", "").strip()
+M360_SENDER       = os.environ.get("M360_SENDER", "MaxSeat").strip()[:11]
+M360_URL          = "https://api.m360.com.ph/v3/api/broadcast"
+CONFIRM_ON        = os.environ.get("CONFIRM_ACCOUNTS", "on").strip().lower() not in ("off", "0", "false", "no")
+PUBLIC_URL        = os.environ.get("PUBLIC_URL", "").strip().rstrip("/")
+
+CONFIRM_LINK_MIN  = 30          # a link and code stay good for 30 minutes
+CONFIRM_WAIT_S    = 60          # wait between sends
+CONFIRM_PER_HOUR  = 5           # sends per hour per account and channel (each SMS costs money)
+CONFIRM_TRIES     = 5           # wrong codes allowed per send
+
+_confirm_links = TokenStore("confirm")       # hash of the link token -> what it confirms
+_confirm_last  = TokenStore("confirmlast")   # "username|channel" -> latest send for that account
+
+WEB_ROLES = ("admin", "ltfrb", "cooperative", "driver")
+
+def sms_ready() -> bool:
+    return bool(M360_APP_KEY and M360_APP_SECRET)
+
+def email_ready() -> bool:
+    return bool(GOOGLE_SCRIPT_URL or RESEND_API_KEY or GMAIL_APP_PASSWORD)
+
+def ph_mobile(value) -> str:
+    """A Philippine mobile number as 639XXXXXXXXX (what m360 expects), or "" if it isn't one.
+    Accepts 0917 123 4567, 917-123-4567, +63 917 123 4567, 639171234567."""
+    digits = re.sub(r"\D", "", str(value or ""))
+    if digits.startswith("63"):
+        digits = digits[2:]
+    elif digits.startswith("0"):
+        digits = digits[1:]
+    return "63" + digits if re.fullmatch(r"9\d{9}", digits) else ""
+
+def local_mobile(msisdn: str) -> str:
+    """639171234567 -> 09171234567 (how numbers are shown in the apps)."""
+    return "0" + msisdn[2:] if msisdn.startswith("63") else msisdn
+
+def clean_email(value) -> str:
+    e = clean_text(value, 120).lower()
+    return e if re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", e) else ""
+
+def mask_mobile(msisdn: str) -> str:
+    n = local_mobile(msisdn)
+    return f"{n[:4]} ••• {n[-4:]}" if len(n) == 11 else n
+
+def mask_email(email: str) -> str:
+    name, _, domain = email.partition("@")
+    return (name[:2] + "•••" + "@" + domain) if domain else email
+
+def needs_confirm(user: dict) -> dict:
+    """What this account still has to confirm. Empty values mean nothing is missing."""
+    out = {"mobile": False, "email": False}
+    if not CONFIRM_ON or not user:
+        return out
+    role = user.get("role")
+    if role in WEB_ROLES or role in ("enforcer", "passenger"):
+        num = ph_mobile(user.get("mobile"))
+        out["mobile"] = not num or num != user.get("mobile_confirmed")
+    if role == "passenger":
+        em = clean_email(user.get("email"))
+        out["email"] = not em or em != user.get("email_confirmed")
+    return out
+
+def needs_any(user: dict) -> bool:
+    n = needs_confirm(user)
+    return n["mobile"] or n["email"]
+
+def site_url(request: Request) -> str:
+    if PUBLIC_URL:
+        return PUBLIC_URL
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+    host  = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+    return f"{proto}://{host}"
+
+async def send_sms(msisdn: str, text: str) -> dict:
+    """One text through m360. Returns {"success": bool, "reason": str}."""
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            resp = await client.post(M360_URL, json={
+                "app_key": M360_APP_KEY, "app_secret": M360_APP_SECRET,
+                "msisdn": msisdn, "content": text, "shortcode_mask": M360_SENDER,
+                "rcvd_transid": secrets.token_hex(8), "is_intl": False,
+            })
+        if resp.status_code in (200, 201):
+            return {"success": True}
+        print(f"[SMS] m360 error {resp.status_code}: {resp.text[:300]}")
+        try:
+            reason = resp.json().get("message") or resp.text[:200]
+        except ValueError:
+            reason = resp.text[:200]
+        return {"success": False, "reason": f"m360: {reason}"}
+    except Exception as e:
+        print(f"[SMS] m360 call failed: {e}")
+        return {"success": False, "reason": f"Could not reach m360: {e}"}
+
+def _confirm_email_html(name: str, link: str, code: str) -> str:
+    n, l, c = _html.escape(name), _html.escape(link), _html.escape(code)
+    return f"""
+    <div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;border:1px solid #dce8e1;border-radius:14px;overflow:hidden;">
+      <div style="background:#2F6F5A;padding:22px 28px;">
+        <h2 style="color:#fff;margin:0;font-size:19px;">MaxSeat Alert</h2>
+        <p style="color:#d6eadf;margin:4px 0 0;font-size:13px;">Confirm your email</p>
+      </div>
+      <div style="padding:26px 28px;background:#fff;color:#14211B;">
+        <p style="margin:0 0 14px;">Hi <strong>{n}</strong>,</p>
+        <p style="margin:0 0 20px;">Tap the button to confirm this is your email. The MaxSeat app will continue by itself.</p>
+        <p style="margin:0 0 22px;"><a href="{l}" style="display:inline-block;background:#2F6F5A;color:#fff;text-decoration:none;font-weight:bold;padding:13px 26px;border-radius:10px;">Confirm my email</a></p>
+        <p style="margin:0 0 6px;color:#5E6F67;font-size:13px;">Or type this code in the app:</p>
+        <p style="margin:0 0 20px;font-size:26px;font-weight:bold;letter-spacing:6px;">{c}</p>
+        <p style="margin:0;color:#7E8F87;font-size:12px;">This expires in {CONFIRM_LINK_MIN} minutes. If you didn't sign up for MaxSeat, ignore this email.</p>
+      </div>
+    </div>"""
+
+async def start_confirm(request: Request, username: str, channel: str, target: str = None) -> tuple:
+    """Send a confirmation link + code. target (optional) replaces the number or email first.
+    Returns (body, status_code)."""
+    user = users.get(username)
+    if not user:
+        return {"error": "Account not found."}, 404
+    if channel not in ("mobile", "email"):
+        return {"error": "Choose mobile or email."}, 400
+    if channel == "email" and user.get("role") != "passenger":
+        return {"error": "Only passenger accounts confirm an email here."}, 400
+
+    if target is not None:                       # new or corrected number / email
+        if channel == "mobile":
+            num = ph_mobile(target)
+            if not num:
+                return {"error": "Enter a Philippine mobile number, like 0917 123 4567."}, 400
+            if local_mobile(num) != user.get("mobile"):
+                user["mobile"] = local_mobile(num)
+                db_save_user(username, user)
+        else:
+            em = clean_email(target)
+            if not em:
+                return {"error": "Enter a valid email address."}, 400
+            if em != (user.get("email") or "").lower():
+                user["email"] = em
+                db_save_user(username, user)
+
+    dest = ph_mobile(user.get("mobile")) if channel == "mobile" else clean_email(user.get("email"))
+    if not dest:
+        return {"error": "Add your mobile number first." if channel == "mobile" else "Add your email first."}, 400
+    if not needs_confirm(user)[channel]:
+        return {"ok": True, "already": True}, 200
+
+    # Limits: one send per minute, a few per hour (texts cost money)
+    last_key = f"{username}|{channel}"
+    last = _confirm_last.get(last_key, {}) or {}
+    now = time.time()
+    if last.get("dest") == dest and now - last.get("sent", 0) < CONFIRM_WAIT_S:
+        return {"error": "Please wait a moment before sending again.",
+                "wait": int(CONFIRM_WAIT_S - (now - last.get("sent", 0)))}, 429
+    hour = [t for t in last.get("hour", []) if now - t < 3600]
+    if len(hour) >= CONFIRM_PER_HOUR:
+        return {"error": "Too many tries. Please wait an hour and try again."}, 429
+
+    link_token = secrets.token_urlsafe(12)
+    code       = f"{secrets.randbelow(1_000_000):06d}"
+    key        = hashlib.sha256(link_token.encode()).hexdigest()
+    _confirm_links[key] = {"username": username, "channel": channel, "dest": dest,
+                           "code": hashlib.sha256(code.encode()).hexdigest(),
+                           "expires": now + CONFIRM_LINK_MIN * 60, "tries": 0}
+    old = last.get("key")
+    if old and old != key:
+        _confirm_links.pop(old, None)            # only the newest link/code works
+    _confirm_last[last_key] = {"key": key, "dest": dest, "sent": now, "hour": hour + [now]}
+
+    link = f"{site_url(request)}/c/{link_token}"
+    name = user.get("full_name") or username
+    body = {"ok": True, "channel": channel, "sent_to": mask_mobile(dest) if channel == "mobile" else mask_email(dest),
+            "wait": CONFIRM_WAIT_S, "expires_min": CONFIRM_LINK_MIN}
+
+    test = (channel == "mobile" and not sms_ready()) or (channel == "email" and not email_ready())
+    if test:
+        body["test"] = {"link": link, "code": code}
+        print(f"[CONFIRM] TEST MODE {channel} for {username}: {link} code {code}")
+    elif channel == "mobile":
+        res = await send_sms(dest, f"MaxSeat: tap to confirm your number {link} or enter code {code}. "
+                                   f"Expires in {CONFIRM_LINK_MIN} min.")
+        if not res.get("success"):
+            _confirm_last[last_key] = {**_confirm_last.get(last_key, {}), "sent": 0}
+            return {"error": "We couldn't send the text right now. Please try again in a minute.",
+                    "reason": res.get("reason", "")}, 502
+    else:
+        text = (f"Hi {name},\n\nConfirm your MaxSeat email by opening this link:\n{link}\n\n"
+                f"Or type this code in the app: {code}\n\nThis expires in {CONFIRM_LINK_MIN} minutes.")
+        res = await send_email(dest, name, text, subject="MaxSeat: confirm your email",
+                               html=_confirm_email_html(name, link, code))
+        if not res.get("success"):
+            _confirm_last[last_key] = {**_confirm_last.get(last_key, {}), "sent": 0}
+            return {"error": "We couldn't send the email right now. Please try again in a minute.",
+                    "reason": res.get("reason", "")}, 502
+    log_audit(username, f"CONFIRM_SENT: {channel}", request.client.host if request.client else "unknown", "blue")
+    return body, 200
+
+def _mark_confirmed(rec: dict) -> bool:
+    """Apply a confirmation if it still matches the account's current number/email."""
+    user = users.get(rec.get("username"))
+    if not user:
+        return False
+    current = ph_mobile(user.get("mobile")) if rec["channel"] == "mobile" else clean_email(user.get("email"))
+    if current != rec.get("dest"):
+        return False                              # number/email changed after this was sent
+    user["mobile_confirmed" if rec["channel"] == "mobile" else "email_confirmed"] = rec["dest"]
+    db_save_user(rec["username"], user)
+    return True
+
+def confirm_status(username: str) -> dict:
+    user = users.get(username) or {}
+    need = needs_confirm(user)
+    num, em = ph_mobile(user.get("mobile")), clean_email(user.get("email"))
+    return {"needs": need, "done": not (need["mobile"] or need["email"]),
+            "mobile": local_mobile(num) if num else "", "mobile_masked": mask_mobile(num) if num else "",
+            "email": em, "email_masked": mask_email(em) if em else "",
+            "role": user.get("role"), "test_sms": not sms_ready(), "test_email": not email_ready()}
+
+def _confirm_account(request: Request):
+    """Who is asking: the app's Bearer token (passenger or enforcer) or the web login cookie."""
+    if request.headers.get("Authorization", "").startswith("Bearer "):
+        p = get_passenger_user(request)
+        if p:
+            return p.get("username")
+        m = get_mobile_user(request)
+        return m.get("username") if m else None
+    return request.session.get("username") if is_logged_in(request) else None
+
+@app.post("/api/confirm/send")
+async def confirm_send(request: Request):
+    username = _confirm_account(request)
+    if not username:
+        return JSONResponse({"error": "Please sign in again."}, status_code=401)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    target = data.get("target")
+    body, code = await start_confirm(request, username, str(data.get("channel", "mobile")),
+                                     str(target) if target not in (None, "") else None)
+    return JSONResponse(body, status_code=code)
+
+@app.get("/api/confirm/status")
+async def confirm_status_api(request: Request):
+    username = _confirm_account(request)
+    if not username:
+        return JSONResponse({"error": "Please sign in again."}, status_code=401)
+    return JSONResponse(confirm_status(username))
+
+def check_confirm_code(request: Request, username: str, channel: str, code) -> tuple:
+    """Check a typed code against the newest one sent. Returns (body, status_code)."""
+    code = re.sub(r"\D", "", str(code or ""))[:6]
+    last = _confirm_last.get(f"{username}|{channel}", {}) or {}
+    rec  = _confirm_links.get(last.get("key", ""), None) if last.get("key") else None
+    if not rec or rec.get("username") != username or time.time() > rec.get("expires", 0):
+        if not needs_confirm(users.get(username, {})).get(channel, True):
+            return {"ok": True, "verified": True, **confirm_status(username)}, 200   # already done by link
+        return {"error": "That code has expired. Tap Resend to get a new one."}, 400
+    if rec.get("tries", 0) >= CONFIRM_TRIES:
+        return {"error": "Too many wrong codes. Tap Resend to get a new one."}, 429
+    if not secrets.compare_digest(hashlib.sha256(code.encode()).hexdigest(), rec.get("code", "")):
+        rec["tries"] = rec.get("tries", 0) + 1
+        _confirm_links[last["key"]] = rec
+        left = CONFIRM_TRIES - rec["tries"]
+        return {"error": f"Wrong code. {left} {'try' if left == 1 else 'tries'} left."}, 400
+    if not _mark_confirmed(rec):
+        return {"error": "Your number or email changed. Tap Resend to confirm the new one."}, 409
+    _confirm_links.pop(last["key"], None)
+    log_audit(username, f"CONFIRMED: {channel} (code)", request.client.host if request.client else "unknown", "green")
+    return {"ok": True, "verified": True, **confirm_status(username)}, 200
+
+def confirm_flags(user: dict) -> dict:
+    """Added to app login/sign-up/profile replies so the app knows what is still unconfirmed."""
+    n = needs_confirm(user)
+    return {"needs_confirm": n, "mobile_verified": not n["mobile"], "email_verified": not n["email"]}
+
+@app.post("/api/confirm/code")
+async def confirm_code(request: Request):
+    username = _confirm_account(request)
+    if not username:
+        return JSONResponse({"error": "Please sign in again."}, status_code=401)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    body, status = check_confirm_code(request, username, str(data.get("channel", "mobile")), data.get("code"))
+    return JSONResponse(body, status_code=status)
+
+# The passenger Profile screen's "Verify email / Verify mobile" buttons use these two.
+@app.post("/api/passenger/send-otp")
+async def passenger_send_otp(request: Request):
+    pax = get_passenger_user(request)
+    if not pax:
+        return JSONResponse({"error": "Unauthorized."}, status_code=401)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    value = data.get("value")
+    body, status = await start_confirm(request, pax["username"], str(data.get("channel", "mobile")),
+                                       str(value) if value not in (None, "") else None)
+    return JSONResponse(body, status_code=status)
+
+@app.post("/api/passenger/verify-otp")
+async def passenger_verify_otp(request: Request):
+    pax = get_passenger_user(request)
+    if not pax:
+        return JSONResponse({"error": "Unauthorized."}, status_code=401)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    body, status = check_confirm_code(request, pax["username"], str(data.get("channel", "mobile")), data.get("code"))
+    return JSONResponse(body, status_code=status)
+
+@app.get("/c/{token}", response_class=HTMLResponse)
+async def confirm_link(request: Request, token: str):
+    """The link inside the text or email. Confirms and shows a short "done" page."""
+    key = hashlib.sha256(token.encode()).hexdigest()
+    rec = _confirm_links.get(key)
+    state, what = ("expired" if rec else "used"), "link"
+    if rec and time.time() <= rec.get("expires", 0):
+        what = "number" if rec["channel"] == "mobile" else "email"
+        if _mark_confirmed(rec):
+            _confirm_links.pop(key, None)
+            state = "ok"
+            log_audit(rec["username"], f"CONFIRMED: {rec['channel']} (link)",
+                      request.client.host if request.client else "unknown", "green")
+        else:
+            state = "changed"
+    role = (users.get(rec["username"]) or {}).get("role") if rec else None
+    return templates.TemplateResponse(request=request, name="confirmed.html",
+                                      context={"state": state, "what": what, "web": role in WEB_ROLES})
+
+# ==========================================
 # MOBILE API  (React Native — Field Enforcer)
 # ==========================================
 def get_mobile_user(request: Request):
@@ -1381,6 +1765,8 @@ async def mobile_login(request: Request):
         "badge":        user.get("badge", ""),
         "precinct":     user.get("precinct", ""),
         "shift_status": user.get("shift_status", "On Duty"),
+        "mobile":       user.get("mobile", ""),
+        **confirm_flags(user),
     })
 
 @app.post("/api/mobile/logout")
@@ -1502,6 +1888,7 @@ async def passenger_register(request: Request):
     password  = data.get("password", "")
     full_name = clean_text(data.get("full_name", ""), 80)
     mobile    = clean_text(data.get("mobile", ""), 20)
+    email     = clean_text(data.get("email", ""), 120)
 
     if not username:
         return JSONResponse({"error": "Username is required."}, status_code=400)
@@ -1515,13 +1902,20 @@ async def passenger_register(request: Request):
         return JSONResponse({"error": "Password must be at least 6 characters."}, status_code=400)
     if not full_name:
         return JSONResponse({"error": "Full name is required."}, status_code=400)
+    if CONFIRM_ON and mobile and not ph_mobile(mobile):
+        return JSONResponse({"error": "Enter a Philippine mobile number, like 0917 123 4567."}, status_code=400)
+    if email and not clean_email(email):
+        return JSONResponse({"error": "Enter a valid email address."}, status_code=400)
+    if ph_mobile(mobile):
+        mobile = local_mobile(ph_mobile(mobile))
+    email = clean_email(email) or email
 
     record = {
         "password":             hash_password(password),
         "role":                 "passenger",
         "full_name":            full_name,
         "mobile":               mobile,
-        "email":                clean_text(data.get("email", ""), 120),
+        "email":                email,
         "must_change_password": False,
     }
     users[username] = record
@@ -1541,7 +1935,9 @@ async def passenger_register(request: Request):
         "username":  username,
         "full_name": full_name,
         "mobile":    mobile,
+        "email":     email,
         "role":      "passenger",
+        **confirm_flags(record),
     }, status_code=201)
 
 @app.post("/api/passenger/login")
@@ -1568,7 +1964,9 @@ async def passenger_login(request: Request):
         "username":  username,
         "full_name": user.get("full_name", username),
         "mobile":    user.get("mobile", ""),
+        "email":     user.get("email", ""),
         "role":      "passenger",
+        **confirm_flags(user),
     })
 
 @app.post("/api/passenger/logout")
@@ -1650,6 +2048,9 @@ async def passenger_complaint(request: Request):
     pax_user = get_passenger_user(request)
     if not pax_user:
         return JSONResponse({"error": "Unauthorized."}, status_code=401)
+    if needs_any(users.get(pax_user.get("username"), {})):
+        return JSONResponse({"error": "Please confirm your mobile number and email first.",
+                             "needs_confirm": True}, status_code=403)
     body        = await request.json()
     plate       = clean_text(body.get("plate", ""), 20).upper()
     complaint   = clean_text(body.get("complaint", ""), 60)
@@ -1863,6 +2264,7 @@ async def passenger_update_profile(request: Request):
         "full_name": users[username].get("full_name", ""),
         "mobile":    users[username].get("mobile", ""),
         "email":     users[username].get("email", ""),
+        **confirm_flags(users[username]),
     })
 
 @app.put("/api/passenger/change-password")

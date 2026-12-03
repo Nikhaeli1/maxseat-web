@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>MaxSeat · {% if state == 'ok' %}Confirmed{% else %}Link not valid{% endif %}</title>
+    <link rel="icon" type="image/png" href="/static/logo.png">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        * { box-sizing: border-box; }
+        body { margin: 0; min-height: 100vh; padding: 24px; display: flex; align-items: center; justify-content: center;
+               font-family: 'Outfit', system-ui, sans-serif; color: #14211B;
+               background: radial-gradient(620px 620px at 100% 0%, rgba(198,242,78,0.40), transparent 62%),
+                           linear-gradient(160deg, #3F8D70 0%, #2F6F5A 42%, #1C4A3B 100%) fixed; }
+        .card { width: min(420px, 100%); background: rgba(255,255,255,0.96); border-radius: 28px; padding: 40px 32px 34px; text-align: center;
+                box-shadow: 0 34px 70px -26px rgba(0,0,0,0.55); animation: up 0.5s cubic-bezier(0.22,1,0.36,1) both; }
+        @keyframes up { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+        .icon { width: 76px; height: 76px; margin: 0 auto 20px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 34px; }
+        .ok   { background: #2F6F5A; color: #fff; box-shadow: 0 14px 28px -12px rgba(47,111,90,0.9); }
+        .bad  { background: #F3FBDC; color: #4D6B00; }
+        h1 { margin: 0 0 8px; font-size: 25px; font-weight: 800; }
+        p { margin: 0; color: #5E6F67; font-size: 15.5px; line-height: 1.6; }
+        .brand { margin-top: 26px; font-size: 12.5px; color: #9AABA3; font-weight: 600; letter-spacing: 0.3px; }
+        @media (prefers-reduced-motion: reduce) { .card { animation: none; } }
+    </style>
+</head>
+<body>
+<main class="card">
+    {% if state == 'ok' %}
+        <div class="icon ok"><i class="fa-solid fa-check"></i></div>
+        <h1>{{ 'Number' if what == 'number' else 'Email' }} confirmed</h1>
+        <p>All set! Go back to the MaxSeat {{ 'website' if web else 'app' }}. It continues by itself.</p>
+    {% elif state == 'changed' %}
+        <div class="icon bad"><i class="fa-solid fa-rotate"></i></div>
+        <h1>This link is for an old {{ what }}</h1>
+        <p>Your {{ what }} was changed after this was sent. Go back to MaxSeat and tap Resend.</p>
+    {% elif state == 'used' %}
+        <div class="icon bad"><i class="fa-solid fa-link-slash"></i></div>
+        <h1>Link already used</h1>
+        <p>This link was already used, or a newer one was sent. If MaxSeat still asks you to confirm, tap Resend there.</p>
+    {% else %}
+        <div class="icon bad"><i class="fa-solid fa-clock"></i></div>
+        <h1>Link expired</h1>
+        <p>Links work for 30 minutes. Go back to MaxSeat and tap Resend to get a new one.</p>
+    {% endif %}
+    <div class="brand">MaxSeat Alert</div>
+</main>
+</body>
+</html>

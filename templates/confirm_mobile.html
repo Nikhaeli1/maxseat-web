@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>MaxSeat · Confirm your number</title>
+    <link rel="icon" type="image/png" href="/static/logo.png">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        /* Same look as the password page: deep green background, white card */
+        * { box-sizing: border-box; }
+        button, input { font-family: inherit; }
+        body { margin: 0; min-height: 100vh; padding: 24px; display: flex; align-items: center; justify-content: center;
+               font-family: 'Outfit', system-ui, sans-serif; color: #14211B;
+               background: radial-gradient(620px 620px at 100% 0%, rgba(198,242,78,0.40), transparent 62%),
+                           radial-gradient(520px 520px at 0% 100%, rgba(255,255,255,0.12), transparent 64%),
+                           linear-gradient(160deg, #3F8D70 0%, #2F6F5A 42%, #1C4A3B 100%) fixed; }
+        .card { width: min(440px, 100%); background: rgba(255,255,255,0.96); border-radius: 28px; padding: 38px 34px 30px;
+                box-shadow: 0 34px 70px -26px rgba(0,0,0,0.55); animation: up 0.5s cubic-bezier(0.22,1,0.36,1) both; }
+        @keyframes up { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+        .icon { width: 70px; height: 70px; margin: 0 auto 18px; border-radius: 22px; display: flex; align-items: center; justify-content: center;
+                background: linear-gradient(135deg, #E1FC84 0%, #B6E23A 100%); box-shadow: 0 14px 28px -12px rgba(182,226,58,0.9); font-size: 30px; }
+        h1 { margin: 0 0 6px; font-size: 25px; font-weight: 800; text-align: center; }
+        .sub { margin: 0 0 24px; color: #5E6F67; font-size: 15px; line-height: 1.55; text-align: center; }
+        label { display: block; font-size: 13px; font-weight: 700; color: #5E6F67; margin: 0 0 7px; }
+        input { width: 100%; padding: 16px 18px; border: 2px solid #DCE8E1; border-radius: 15px; background: #F5F9F7; font-size: 17px; transition: 0.2s; }
+        input:focus { outline: none; border-color: #2F6F5A; background: #fff; box-shadow: 0 0 0 4px rgba(47,111,90,0.14); }
+        .btn { width: 100%; padding: 16px; border: none; border-radius: 15px; background: #2F6F5A; color: #fff; font-weight: 800; font-size: 16px;
+               cursor: pointer; margin-top: 14px; transition: 0.2s; }
+        .btn:hover:not(:disabled) { background: #275E4C; }
+        .btn:disabled { opacity: 0.55; cursor: default; }
+        .link { background: none; border: none; color: #2F6F5A; font-weight: 700; font-size: 14px; cursor: pointer; padding: 6px; }
+        .link:disabled { color: #9AABA3; cursor: default; }
+        .err { display: none; margin: 12px 0 0; padding: 11px 14px; border-radius: 12px; background: #F3FBDC; color: #4D6B00; font-size: 14px; font-weight: 600; }
+        .wait { display: none; text-align: center; }
+        .pulse { width: 64px; height: 64px; margin: 4px auto 16px; border-radius: 50%; background: #EAF4EE; position: relative;
+                 display: flex; align-items: center; justify-content: center; color: #2F6F5A; font-size: 24px; }
+        .pulse::before, .pulse::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid #8FC1AA; animation: ring 2s ease-out infinite; }
+        .pulse::after { animation-delay: 1s; }
+        @keyframes ring { from { transform: scale(1); opacity: 0.9; } to { transform: scale(1.8); opacity: 0; } }
+        .num { font-weight: 800; }
+        .row { display: flex; justify-content: center; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+        .codebox { display: none; margin-top: 14px; text-align: left; }
+        .codebox input { letter-spacing: 8px; text-align: center; font-weight: 800; font-size: 22px; }
+        .test { display: none; margin-top: 18px; padding: 14px 16px; border-radius: 14px; border: 1.5px dashed #B6E23A; background: #FAFFEC; text-align: left; font-size: 13.5px; color: #4D6B00; line-height: 1.5; }
+        .test a { display: inline-block; margin-top: 8px; padding: 9px 14px; border-radius: 10px; background: #C6F24E; color: #14211B; font-weight: 800; text-decoration: none; }
+        .done { display: none; text-align: center; }
+        .done .icon { background: #2F6F5A; color: #fff; box-shadow: 0 14px 28px -12px rgba(47,111,90,0.9); }
+        .foot { margin-top: 22px; text-align: center; font-size: 13px; }
+        .foot a { color: #5E6F67; }
+        @media (prefers-reduced-motion: reduce) { .card, .pulse::before, .pulse::after { animation: none; } }
+    </style>
+</head>
+<body>
+<main class="card">
+    <!-- Step 1: number -->
+    <section id="step-ask">
+        <div class="icon"><i class="fa-solid fa-mobile-screen-button"></i></div>
+        <h1>Confirm your number</h1>
+        <p class="sub">Hi {{ full_name }}! We'll text you a link. Tap it on your phone and this page continues by itself.</p>
+        <label for="mobile">Mobile number</label>
+        <input id="mobile" type="tel" inputmode="tel" autocomplete="tel" placeholder="0917 123 4567" value="{{ status.mobile }}">
+        <button class="btn" id="send" type="button">Text me the link</button>
+        <div class="err" id="err1"></div>
+    </section>
+
+    <!-- Step 2: waiting for the tap -->
+    <section class="wait" id="step-wait" aria-live="polite">
+        <div class="pulse"><i class="fa-solid fa-message"></i></div>
+        <h1>Check your phone</h1>
+        <p class="sub">We texted a link to <span class="num" id="sent-to"></span>.<br>Tap it to confirm. This page will continue by itself.</p>
+        <div class="row">
+            <button class="link" id="resend" type="button" disabled>Resend</button>
+            <button class="link" id="show-code" type="button">Type the code instead</button>
+            <button class="link" id="change" type="button">Change number</button>
+        </div>
+        <div class="codebox" id="codebox">
+            <label for="code">6-digit code from the text</label>
+            <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••">
+            <button class="btn" id="check" type="button">Confirm</button>
+        </div>
+        <div class="err" id="err2"></div>
+        <div class="test" id="test">
+            <b>Test mode:</b> texting isn't set up yet (no M360 keys), so nothing was sent.
+            Use the link or code below as if it came by text.<br>
+            Code: <b id="test-code"></b><br>
+            <a id="test-link" href="#" target="_blank" rel="noopener">Open the confirm link</a>
+        </div>
+    </section>
+
+    <!-- Step 3: done -->
+    <section class="done" id="step-done">
+        <div class="icon"><i class="fa-solid fa-check"></i></div>
+        <h1>Number confirmed</h1>
+        <p class="sub">Thanks! Taking you to your dashboard…</p>
+    </section>
+
+    <div class="foot"><a href="/logout">Log out</a></div>
+</main>
+
+<script>
+(function () {
+    var $ = function (id) { return document.getElementById(id); };
+    var waitTimer = null, pollTimer = null;
+
+    function show(step) {
+        ['step-ask', 'step-wait', 'step-done'].forEach(function (s) { $(s).style.display = s === step ? 'block' : 'none'; });
+    }
+    function err(box, msg) { $(box).textContent = msg || ''; $(box).style.display = msg ? 'block' : 'none'; }
+
+    function countdown(sec) {
+        var b = $('resend'); clearInterval(waitTimer);
+        b.disabled = true;
+        var left = sec;
+        b.textContent = 'Resend in ' + left + 's';
+        waitTimer = setInterval(function () {
+            left -= 1;
+            if (left <= 0) { clearInterval(waitTimer); b.disabled = false; b.textContent = 'Resend'; }
+            else b.textContent = 'Resend in ' + left + 's';
+        }, 1000);
+    }
+
+    function finish() {
+        clearInterval(pollTimer);
+        show('step-done');
+        setTimeout(function () { location.href = '/dashboard'; }, 1200);
+    }
+
+    // The page checks every 3 seconds whether the link was tapped, and moves on by itself.
+    function poll() {
+        clearInterval(pollTimer);
+        pollTimer = setInterval(function () {
+            if (document.hidden) return;
+            fetch('/api/confirm/status', { headers: { 'Accept': 'application/json' } })
+                .then(function (r) { return r.ok ? r.json() : null; })
+                .then(function (d) { if (d && !d.needs.mobile) finish(); })
+                .catch(function () {});
+        }, 3000);
+    }
+    document.addEventListener('visibilitychange', function () {
+        if (!document.hidden && $('step-wait').style.display === 'block') poll();
+    });
+
+    function send(target) {
+        var btn = $('send'); btn.disabled = true; btn.textContent = 'Sending…';
+        err('err1'); err('err2');
+        var body = { channel: 'mobile' };
+        if (target) body.target = target;
+        return fetch('/api/confirm/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+            .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+            .then(function (res) {
+                btn.disabled = false; btn.textContent = 'Text me the link';
+                var d = res.d || {};
+                if (d.already) { finish(); return; }
+                if (!res.ok) {
+                    var box = $('step-wait').style.display === 'block' ? 'err2' : 'err1';
+                    err(box, d.error || 'Something went wrong. Please try again.');
+                    if (d.wait) countdown(d.wait);
+                    return;
+                }
+                $('sent-to').textContent = d.sent_to;
+                if (d.test) {
+                    $('test-code').textContent = d.test.code;
+                    $('test-link').href = d.test.link;
+                    $('test').style.display = 'block';
+                } else {
+                    $('test').style.display = 'none';
+                }
+                show('step-wait');
+                countdown(d.wait || 60);
+                poll();
+            })
+            .catch(function () {
+                btn.disabled = false; btn.textContent = 'Text me the link';
+                err('err1', 'No connection. Please try again.');
+            });
+    }
+
+    $('send').addEventListener('click', function () {
+        var v = $('mobile').value.trim();
+        if (!v) { err('err1', 'Enter your mobile number.'); return; }
+        send(v);
+    });
+    $('mobile').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('send').click(); });
+    $('resend').addEventListener('click', function () { send(null); });
+    $('change').addEventListener('click', function () { clearInterval(pollTimer); err('err2'); show('step-ask'); $('mobile').focus(); });
+    $('show-code').addEventListener('click', function () { $('codebox').style.display = 'block'; $('code').focus(); });
+    $('code').addEventListener('input', function () {
+        this.value = this.value.replace(/\D/g, '').slice(0, 6);
+        if (this.value.length === 6) $('check').click();
+    });
+    $('check').addEventListener('click', function () {
+        var c = $('code').value;
+        if (c.length !== 6) { err('err2', 'Enter all 6 digits.'); return; }
+        $('check').disabled = true;
+        fetch('/api/confirm/code', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ channel: 'mobile', code: c }) })
+            .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+            .then(function (res) {
+                $('check').disabled = false;
+                if (res.ok) finish(); else { err('err2', (res.d && res.d.error) || 'Wrong code.'); $('code').select(); }
+            })
+            .catch(function () { $('check').disabled = false; err('err2', 'No connection. Please try again.'); });
+    });
+
+    show('step-ask');
+    $('mobile').focus();
+})();
+</script>
+</body>
+</html>
