@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>MaxSeat · Confirm your number</title>
+    <link rel="icon" type="image/png" href="/static/logo.png">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        /* Same look as the password page: deep green background, white card */
+        * { box-sizing: border-box; }
+        button, input { font-family: inherit; }
+        body { margin: 0; min-height: 100vh; padding: 24px; display: flex; align-items: center; justify-content: center;
+               font-family: 'Outfit', system-ui, sans-serif; color: #14211B;
+               background: radial-gradient(620px 620px at 100% 0%, rgba(198,242,78,0.40), transparent 62%),
+                           radial-gradient(520px 520px at 0% 100%, rgba(255,255,255,0.12), transparent 64%),
+                           linear-gradient(160deg, #3F8D70 0%, #2F6F5A 42%, #1C4A3B 100%) fixed; }
+        .card { width: min(460px, 100%); background: rgba(255,255,255,0.96); border-radius: 28px; padding: 36px 34px 28px;
+                box-shadow: 0 34px 70px -26px rgba(0,0,0,0.55); animation: up 0.5s cubic-bezier(0.22,1,0.36,1) both; }
+        @keyframes up { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+        .icon { width: 70px; height: 70px; margin: 0 auto 18px; border-radius: 22px; display: flex; align-items: center; justify-content: center;
+                background: linear-gradient(135deg, #E1FC84 0%, #B6E23A 100%); box-shadow: 0 14px 28px -12px rgba(182,226,58,0.9); font-size: 30px; }
+        h1 { margin: 0 0 6px; font-size: 25px; font-weight: 800; text-align: center; }
+        .sub { margin: 0 0 22px; color: #5E6F67; font-size: 15px; line-height: 1.55; text-align: center; }
+        label { display: block; font-size: 13px; font-weight: 700; color: #5E6F67; margin: 0 0 7px; }
+        input { width: 100%; padding: 16px 18px; border: 2px solid #DCE8E1; border-radius: 15px; background: #F5F9F7; font-size: 17px; transition: 0.2s; }
+        input:focus { outline: none; border-color: #2F6F5A; background: #fff; box-shadow: 0 0 0 4px rgba(47,111,90,0.14); }
+        .btn { display: block; width: 100%; padding: 16px; border: none; border-radius: 15px; background: #2F6F5A; color: #fff; font-weight: 800; font-size: 16px;
+               cursor: pointer; margin-top: 14px; transition: 0.2s; text-align: center; text-decoration: none; }
+        .btn:hover:not(:disabled) { background: #275E4C; }
+        .btn:disabled { opacity: 0.55; cursor: default; }
+        .btn.lime { background: #C6F24E; color: #14211B; }
+        .btn.lime:hover:not(:disabled) { background: #B6E23A; }
+        .link { background: none; border: none; color: #2F6F5A; font-weight: 700; font-size: 14px; cursor: pointer; padding: 6px; }
+        .link:disabled { color: #9AABA3; cursor: default; }
+        .err { display: none; margin: 12px 0 0; padding: 11px 14px; border-radius: 12px; background: #F3FBDC; color: #4D6B00; font-size: 14px; font-weight: 600; line-height: 1.45; }
+        .step { display: none; }
+        .center { text-align: center; }
+        .num { font-weight: 800; white-space: nowrap; }
+
+        /* Text us */
+        .live { display: inline-flex; align-items: center; gap: 8px; margin: 0 auto 14px; padding: 6px 13px; border-radius: 999px;
+                background: #EAF4EE; color: #2F6F5A; font-size: 13px; font-weight: 700; }
+        .dot { width: 8px; height: 8px; border-radius: 50%; background: #2F6F5A; animation: blink 1.4s ease-in-out infinite; }
+        @keyframes blink { 50% { opacity: 0.25; } }
+        .msg { border: 2px solid #DCE8E1; border-radius: 18px; overflow: hidden; text-align: left; }
+        .msg-row { display: flex; align-items: center; gap: 12px; padding: 13px 16px; }
+        .msg-row + .msg-row { border-top: 2px solid #DCE8E1; }
+        .msg-row small { display: block; font-size: 12px; font-weight: 700; color: #7E8F87; text-transform: uppercase; letter-spacing: 0.6px; }
+        .msg-row b { display: block; font-size: 21px; font-weight: 800; letter-spacing: 0.5px; }
+        .msg-row .grow { flex: 1; min-width: 0; }
+        .copy { flex: none; border: none; background: #F5F9F7; color: #2F6F5A; width: 40px; height: 40px; border-radius: 12px; cursor: pointer; font-size: 16px; }
+        .copy:hover { background: #EAF4EE; }
+        .qr-wrap { display: flex; gap: 16px; align-items: center; margin-top: 16px; padding: 14px; border-radius: 18px; background: #F5F9F7; }
+        #qr { flex: none; width: 116px; height: 116px; padding: 8px; background: #fff; border-radius: 12px; }
+        #qr img, #qr canvas { width: 100% !important; height: 100% !important; display: block; }
+        .qr-wrap p { margin: 0; font-size: 14px; line-height: 1.5; color: #5E6F67; }
+        .qr-wrap p b { color: #14211B; }
+        .row { display: flex; justify-content: center; gap: 6px; margin-top: 14px; flex-wrap: wrap; }
+        .codebox input { letter-spacing: 8px; text-align: center; font-weight: 800; font-size: 22px; }
+        .test { display: none; margin-top: 18px; padding: 14px 16px; border-radius: 14px; border: 1.5px dashed #B6E23A; background: #FAFFEC; text-align: left; font-size: 13.5px; color: #4D6B00; line-height: 1.5; }
+        .test .btn { margin-top: 10px; padding: 11px; font-size: 14px; }
+        .done .icon { background: #2F6F5A; color: #fff; box-shadow: 0 14px 28px -12px rgba(47,111,90,0.9); }
+        .foot { margin-top: 20px; text-align: center; font-size: 13px; }
+        .foot a { color: #5E6F67; }
+        @media (max-width: 480px) {
+            body { padding: 16px; }
+            .card { padding: 30px 22px 24px; }
+            .qr-wrap { display: none; }              /* on a phone, the Open Messages button does the job */
+        }
+        @media (hover: hover) and (pointer: fine) and (min-width: 481px) { #open-sms { display: none; } }
+        @media (prefers-reduced-motion: reduce) { .card, .dot { animation: none; } }
+    </style>
+</head>
+<body>
+<main class="card">
+    <!-- Step 1: number -->
+    <section class="step" id="step-ask">
+        <div class="icon"><i class="fa-solid fa-mobile-screen-button"></i></div>
+        <h1>Confirm your number</h1>
+        <p class="sub">Hi {{ full_name }}! You'll send us one short text from this number. This page continues by itself.</p>
+        <label for="mobile">Your mobile number</label>
+        <input id="mobile" type="tel" inputmode="tel" autocomplete="tel" placeholder="0917 123 4567" value="{{ status.mobile }}">
+        <button class="btn" id="go" type="button">Continue</button>
+        <div class="err" id="err1"></div>
+    </section>
+
+    <!-- Step 2: text us -->
+    <section class="step" id="step-text" aria-live="polite">
+        <div class="center"><span class="live"><span class="dot"></span>Waiting for your text</span></div>
+        <h1>Text us to confirm</h1>
+        <p class="sub">From <span class="num" id="from"></span>, send this text to our number. This page continues by itself.</p>
+        <div class="msg">
+            <div class="msg-row">
+                <div class="grow"><small>Send to</small><b id="to"></b></div>
+                <button class="copy" type="button" data-copy="to" aria-label="Copy the number"><i class="fa-regular fa-copy"></i></button>
+            </div>
+            <div class="msg-row">
+                <div class="grow"><small>Message</small><b id="text"></b></div>
+                <button class="copy" type="button" data-copy="text" aria-label="Copy the message"><i class="fa-regular fa-copy"></i></button>
+            </div>
+        </div>
+        <a class="btn lime" id="open-sms" href="#"><i class="fa-solid fa-message"></i>&nbsp; Open Messages</a>
+        <div class="qr-wrap" id="qr-wrap">
+            <div id="qr"></div>
+            <p><b>Scan with your phone's camera.</b> It opens the text, ready to send. Just tap Send.</p>
+        </div>
+        <div class="err" id="err2"></div>
+        <div class="row">
+            <button class="link" id="want-code" type="button">Text me a code instead</button>
+            <button class="link change" type="button">Change number</button>
+        </div>
+        <div class="test" id="test">
+            <b>Test mode:</b> our phone isn't set up yet, so texts can't reach us.
+            Tap below to act as if you sent the text.
+            <button class="btn" id="pretend" type="button">Pretend I sent it</button>
+        </div>
+    </section>
+
+    <!-- Step 2b: we text a code (backup) -->
+    <section class="step" id="step-code" aria-live="polite">
+        <div class="icon"><i class="fa-solid fa-comment-sms"></i></div>
+        <h1>Enter the code</h1>
+        <p class="sub">We texted a 6-digit code to <span class="num" id="code-to"></span>.</p>
+        <div class="codebox">
+            <label for="code">6-digit code</label>
+            <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••">
+            <button class="btn" id="check" type="button">Confirm</button>
+        </div>
+        <div class="err" id="err3"></div>
+        <div class="row">
+            <button class="link" id="resend" type="button" disabled>Resend</button>
+            <button class="link" id="back-text" type="button">Text us instead</button>
+            <button class="link change" type="button">Change number</button>
+        </div>
+        <div class="test" id="test-code">
+            <b>Test mode:</b> our phone isn't set up yet, so nothing was texted.
+            Your code is <b id="test-code-val"></b>.
+        </div>
+    </section>
+
+    <!-- Step 3: done -->
+    <section class="step done" id="step-done">
+        <div class="icon"><i class="fa-solid fa-check"></i></div>
+        <h1>Number confirmed</h1>
+        <p class="sub">Thanks! Taking you to your dashboard…</p>
+    </section>
+
+    <div class="foot"><a href="/logout">Log out</a></div>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+(function () {
+    var $ = function (id) { return document.getElementById(id); };
+    var pollTimer = null, waitTimer = null, current = null, finished = false;
+
+    function show(step) {
+        ['step-ask', 'step-text', 'step-code', 'step-done'].forEach(function (s) { $(s).style.display = s === step ? 'block' : 'none'; });
+        current = step;
+    }
+    function err(box, msg) { $(box).textContent = msg || ''; $(box).style.display = msg ? 'block' : 'none'; }
+    function post(url, body) {
+        return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
+            .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { ok: r.ok, d: d }; }); });
+    }
+
+    function finish() {
+        if (finished) return;
+        finished = true;
+        clearInterval(pollTimer);
+        show('step-done');
+        setTimeout(function () { location.href = '/dashboard'; }, 1200);
+    }
+
+    // Every 3 seconds: did our phone get their text (or did they confirm another way)?
+    function poll() {
+        clearInterval(pollTimer);
+        pollTimer = setInterval(check, 3000);
+    }
+    function check() {
+        if (document.hidden) return;
+        fetch('/api/confirm/status', { headers: { 'Accept': 'application/json' } })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (d) {
+                if (!d) return;
+                if (!d.needs.mobile) { finish(); return; }
+                if (current === 'step-text') {
+                    err('err2', d.textin_wrong
+                        ? 'We got a text from ' + d.textin_wrong + ', not from ' + d.mobile_masked +
+                          '. Send it from the phone with ' + d.mobile_masked + ', or change your number.'
+                        : '');
+                }
+            })
+            .catch(function () {});
+    }
+    document.addEventListener('visibilitychange', function () { if (!document.hidden && current !== 'step-ask') check(); });
+
+    // ---- Text us ----
+    function startText(target) {
+        var btn = $('go'); btn.disabled = true; btn.textContent = 'Please wait…';
+        err('err1'); err('err2');
+        return post('/api/confirm/textin', target ? { target: target } : {})
+            .then(function (res) {
+                btn.disabled = false; btn.textContent = 'Continue';
+                var d = res.d || {};
+                if (d.already) { finish(); return; }
+                if (!res.ok) { err(current === 'step-ask' ? 'err1' : 'err2', d.error || 'Something went wrong. Please try again.'); return; }
+                $('from').textContent = d.from_masked;
+                $('to').textContent = d.to ? d.to.replace(/^(\d{4})(\d{3})(\d{4})$/, '$1 $2 $3') : '(not set up yet)';
+                $('text').textContent = d.text;
+                document.querySelector('[data-copy=to]').style.display = d.to ? '' : 'none';
+                var smsTo = d.to_intl || '';
+                // "sms:NUMBER?&body=" opens the text ready to send on both Android and iPhone
+                $('open-sms').href = 'sms:' + smsTo + '?&body=' + encodeURIComponent(d.text);
+                if (smsTo) $('open-sms').style.removeProperty('display'); else $('open-sms').style.display = 'none';
+                $('qr').innerHTML = '';
+                if (smsTo && window.QRCode) {
+                    new QRCode($('qr'), { text: 'SMSTO:' + smsTo + ':' + d.text, width: 200, height: 200,
+                                          colorDark: '#14211B', colorLight: '#ffffff', correctLevel: QRCode.CorrectLevel.M });
+                    $('qr-wrap').style.removeProperty('display');
+                } else {
+                    $('qr-wrap').style.display = 'none';
+                }
+                $('test').style.display = d.test ? 'block' : 'none';
+                if (d.wrong_sender) err('err2', 'We got a text from ' + d.wrong_sender + ', not from ' + d.from_masked +
+                                                '. Send it from the phone with ' + d.from_masked + ', or change your number.');
+                show('step-text');
+                poll();
+            })
+            .catch(function () { btn.disabled = false; btn.textContent = 'Continue'; err('err1', 'No connection. Please try again.'); });
+    }
+
+    $('go').addEventListener('click', function () {
+        var v = $('mobile').value.trim();
+        if (!v) { err('err1', 'Enter your mobile number.'); return; }
+        startText(v);
+    });
+    $('mobile').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('go').click(); });
+
+    Array.prototype.forEach.call(document.querySelectorAll('.copy'), function (b) {
+        b.addEventListener('click', function () {
+            var v = $(b.getAttribute('data-copy')).textContent.replace(/\s/g, b.getAttribute('data-copy') === 'to' ? '' : ' ');
+            if (navigator.clipboard) navigator.clipboard.writeText(v).then(function () {
+                b.innerHTML = '<i class="fa-solid fa-check"></i>';
+                setTimeout(function () { b.innerHTML = '<i class="fa-regular fa-copy"></i>'; }, 1400);
+            });
+        });
+    });
+
+    $('pretend').addEventListener('click', function () {
+        $('pretend').disabled = true;
+        post('/api/confirm/textin/test').then(function (res) {
+            $('pretend').disabled = false;
+            if (res.ok && res.d.ok) finish(); else err('err2', (res.d && res.d.error) || 'That didn’t work. Please try again.');
+        }).catch(function () { $('pretend').disabled = false; });
+    });
+
+    // ---- Backup: we text a code ----
+    function countdown(sec) {
+        var b = $('resend'); clearInterval(waitTimer);
+        var left = sec;
+        b.disabled = true; b.textContent = 'Resend in ' + left + 's';
+        waitTimer = setInterval(function () {
+            left -= 1;
+            if (left <= 0) { clearInterval(waitTimer); b.disabled = false; b.textContent = 'Resend'; }
+            else b.textContent = 'Resend in ' + left + 's';
+        }, 1000);
+    }
+    function sendCode() {
+        err('err2'); err('err3');
+        $('want-code').disabled = true;
+        return post('/api/confirm/send', { channel: 'mobile' }).then(function (res) {
+            $('want-code').disabled = false;
+            var d = res.d || {};
+            if (d.already) { finish(); return; }
+            if (!res.ok && !d.wait) { err(current === 'step-code' ? 'err3' : 'err2', d.error || 'Something went wrong. Please try again.'); return; }
+            if (d.sent_to) $('code-to').textContent = d.sent_to;
+            if (!$('code-to').textContent) $('code-to').textContent = $('from').textContent;
+            $('test-code').style.display = d.test ? 'block' : 'none';
+            if (d.test) $('test-code-val').textContent = d.test.code;
+            show('step-code');
+            countdown(d.wait || 60);
+            if (!res.ok) err('err3', d.error);
+            $('code').focus();
+            poll();
+        }).catch(function () { $('want-code').disabled = false; err('err2', 'No connection. Please try again.'); });
+    }
+    $('want-code').addEventListener('click', sendCode);
+    $('resend').addEventListener('click', sendCode);
+    $('back-text').addEventListener('click', function () { err('err3'); startText(null); });
+    $('code').addEventListener('input', function () {
+        this.value = this.value.replace(/\D/g, '').slice(0, 6);
+        if (this.value.length === 6) $('check').click();
+    });
+    $('check').addEventListener('click', function () {
+        var c = $('code').value;
+        if (c.length !== 6) { err('err3', 'Enter all 6 digits.'); return; }
+        $('check').disabled = true;
+        post('/api/confirm/code', { channel: 'mobile', code: c }).then(function (res) {
+            $('check').disabled = false;
+            if (res.ok) finish(); else { err('err3', (res.d && res.d.error) || 'Wrong code.'); $('code').select(); }
+        }).catch(function () { $('check').disabled = false; err('err3', 'No connection. Please try again.'); });
+    });
+
+    Array.prototype.forEach.call(document.querySelectorAll('.change'), function (b) {
+        b.addEventListener('click', function () { clearInterval(pollTimer); err('err1'); show('step-ask'); $('mobile').focus(); });
+    });
+
+    show('step-ask');
+    $('mobile').focus();
+})();
+</script>
+</body>
+</html>
