@@ -725,14 +725,36 @@ async def send_email(to_email: str, full_name: str, message: str,
         print(f"[EMAIL] Failed to send to {to_email}: {e}")
         return {"success": False, "reason": str(e)}
 
+def build_credentials_sms(user_data: dict, username: str, password: str) -> str:
+    """The login details as one short text. No links: Philippine telcos block texts with links."""
+    role  = user_data.get("role", "")
+    first = (user_data.get("first_name") or user_data.get("full_name") or "").split(" ")[0][:20]
+    label = {"ltfrb": "LTFRB admin", "enforcer": "Enforcer", "driver": "Driver",
+             "cooperative": "Cooperative"}.get(role, "MaxSeat")
+    where = ("Sign in on the MaxSeat mobile app as Enforcer."
+             if role == "enforcer" else
+             "Sign in on the MaxSeat website. Change your password in Settings.")
+    hi = f"Hi {first}! " if first else ""
+    return (f"MaxSeat: {hi}Your {label} account is ready.\nUsername: {username}\nPassword: {password}\n"
+            f"{where} Don't share this.")
+
 async def notify_new_user(user_data: dict, username: str, password: str):
-    """Email the new user their login details (no SMS)."""
+    """Send the new user their login details: by text to their mobile number (when texting is
+    set up), and by email when they have one. Returns what happened for each."""
     full_name = user_data.get("full_name", username)
     role      = user_data.get("role", "")
     email     = user_data.get("email", "")
     message   = build_credentials_message(full_name, username, password, role)
 
     results = {}
+    num = ph_mobile(user_data.get("mobile"))
+    if num:
+        if sms_ready():
+            res = await send_sms(num, build_credentials_sms(user_data, username, password))
+            results["sms"] = {**res, "sent_to": mask_mobile(num)}
+        else:
+            results["sms"] = {"success": False, "test": True, "sent_to": mask_mobile(num),
+                              "reason": "Texting isn't set up yet, so nothing was texted."}
     if email:
         results["email"] = await send_email(email, full_name, message)
     return results
@@ -897,8 +919,17 @@ async def user_management(request: Request):
     if get_role(request) != 'admin': return RedirectResponse(url="/dashboard", status_code=302)
     return TR(request, "admin/user_management.html", {"role": "admin", "users_db": users, "messages": get_flash(request)})
 
-# --- ACCOUNTS: one way to create them, used by the admin, LTFRB (enforcers) and co-ops (drivers) ---
+# --- ACCOUNTS: one way to create them ---
+# Who creates what:
+#   admin        -> LTFRB admins and cooperatives (and can still see every account)
+#   LTFRB admin  -> field enforcers   (/ltfrb/enforcers)
+#   cooperative  -> its own drivers   (/coop/drivers)
+# The login details are texted to the new account's mobile number, and emailed too when there
+# is an email. Email is optional for drivers and enforcers (many don't have one). The number
+# the login was texted to counts as confirmed, so these accounts skip mobile confirmation.
 ACCOUNT_ROLES = ("admin", "ltfrb", "enforcer", "driver", "cooperative")
+ADMIN_CREATES = ("ltfrb", "cooperative")
+EMAIL_OPTIONAL_ROLES = ("enforcer", "driver")
 _ID_PREFIX    = {"admin": "2026", "enforcer": "2027", "driver": "2028", "cooperative": "2029", "ltfrb": "2031"}
 
 def next_account_id(role: str) -> str:
@@ -938,6 +969,22 @@ async def create_account(request: Request, data: dict, role: str, created_by: st
     full_name  = data.get("full_name", "").strip() or f"{first_name} {last_name}".strip()
     if not full_name:
         return JSONResponse({"success": False, "error": "First name and last name are required."})
+
+    # Mobile number (the login is texted here) and email (optional for drivers and enforcers)
+    if role != "admin":
+        num = ph_mobile(data.get("mobile"))
+        if not num:
+            return JSONResponse({"success": False, "error": "Enter a Philippine mobile number, like 0917 123 4567. "
+                                                            "We text the login details to it."})
+        data["mobile"] = local_mobile(num)
+        email = (data.get("email") or "").strip()
+        if email:
+            if not clean_email(email):
+                return JSONResponse({"success": False, "error": "That email doesn't look right. Check it, or leave it empty."
+                                     if role in EMAIL_OPTIONAL_ROLES else "That email doesn't look right. Please check it."})
+            data["email"] = clean_email(email)
+        elif role not in EMAIL_OPTIONAL_ROLES:
+            return JSONResponse({"success": False, "error": "Email is required for this account."})
 
     # Base record — shared by every role
     record = {
@@ -989,11 +1036,15 @@ async def create_account(request: Request, data: dict, role: str, created_by: st
     if extra:
         record.update(extra)
 
+    # No mobile confirmation for accounts made here: the login is texted to this number
+    if ph_mobile(record.get("mobile")):
+        record["mobile_confirmed"] = ph_mobile(record.get("mobile"))
+
     users[username] = record
     db_save_user(username, record)
     log_audit(created_by, f"USER_CREATED: {username} ({role.upper()})",
               request.client.host if request.client else "unknown", "blue")
-    # Email the login details to the new user
+    # Text (and email, if there is one) the login details to the new user
     notify_results = await notify_new_user(record, username, password)
     return JSONResponse({"success": True, "username": username,
                          "password": password if generated else None,
@@ -1005,7 +1056,11 @@ async def create_user(request: Request):
     if get_role(request) != 'admin':
         return JSONResponse({"success": False, "error": "Unauthorized"}, status_code=403)
     data = await request.json()
-    role = (data or {}).get("role", "driver") if isinstance(data, dict) else "driver"
+    role = (data or {}).get("role", "") if isinstance(data, dict) else ""
+    if role not in ADMIN_CREATES:
+        return JSONResponse({"success": False, "error": "Admins create LTFRB admin and cooperative accounts only. "
+                                                        "LTFRB admins add enforcers, and cooperatives add their drivers."},
+                            status_code=403)
     return await create_account(request, data, role, request.session.get('username', 'admin'))
 
 @app.post("/api/delete_puv")
@@ -1237,8 +1292,8 @@ async def ltfrb_enforcers(request: Request):
 
 @app.post("/api/ltfrb/enforcers")
 async def ltfrb_create_enforcer(request: Request):
-    if get_role(request) not in ('ltfrb', 'admin'):
-        return JSONResponse({"success": False, "error": "Only LTFRB can create enforcer accounts."}, status_code=403)
+    if get_role(request) != 'ltfrb':
+        return JSONResponse({"success": False, "error": "Only LTFRB admins can create enforcer accounts."}, status_code=403)
     try:
         data = await request.json()
     except Exception:
@@ -2307,7 +2362,8 @@ async def passenger_change_password(request: Request):
 @app.get("/api/next_id")
 async def next_id(role: str, request: Request):
     me = get_role(request)
-    if not (me == 'admin' or (me == 'ltfrb' and role == 'enforcer') or (me == 'cooperative' and role == 'driver')):
+    if not ((me == 'admin' and role in ADMIN_CREATES) or (me == 'ltfrb' and role == 'enforcer')
+            or (me == 'cooperative' and role == 'driver')):
         return JSONResponse({"error": "Unauthorized"}, status_code=403)
     return JSONResponse({"next_id": next_account_id(role)})
 
