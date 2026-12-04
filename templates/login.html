@@ -34,10 +34,31 @@
         .spinner { width: 60px; height: 60px; border: 4px solid rgba(255,255,255,0.1); border-top-color:var(--mango); border-radius: 50%; animation: spin 1s linear infinite; }
         @keyframes spin { to { transform: rotate(360deg); } }
         .role-badge { display: inline-flex; align-items: center; gap: 7px; padding: 5px 13px; border-radius: 30px; font-size: 12px; font-weight: 700; margin-bottom: 18px; }
-        .role-badge.admin       { background: color-mix(in srgb, var(--text-main) 10%, transparent);   color:var(--accent-ink); }
-        .role-badge.enforcer    { background: rgba(198,242,78,0.1);   color:var(--danger-ink); }
-        .role-badge.driver      { background: rgba(198,242,78,0.1);  color:var(--warn-ink); }
-        .role-badge.cooperative { background: color-mix(in srgb, var(--text-main) 10%, transparent);  color:var(--ok); }
+        /* Same role colors as the account pages */
+        .role-badge.admin       { background:#E3ECE7; color:#14211B; }
+        .role-badge.enforcer    { background:#E5EFF9; color:#1F4E79; }
+        .role-badge.driver      { background:#E3F1E9; color:#1F5A45; }
+        .role-badge.cooperative { background:#FBEBDB; color:#8A4B0F; }
+
+        /* Role tabs: 4 radio buttons in one row, a white pill slides to the one picked */
+        .role-tabs { --i: 0; position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 5px; border-radius: 18px; background: #E8F0EC; margin-bottom: 10px; }
+        .role-pill { position: absolute; top: 5px; bottom: 5px; left: 5px; width: calc((100% - 10px) / 4); border-radius: 14px; background: #fff;
+                box-shadow: 0 6px 16px -8px rgba(20,33,27,0.35); transform: translateX(calc(var(--i) * 100%)); transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1); }
+        .role-tab { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 66px;
+                border-radius: 14px; cursor: pointer; font-size: 13.5px; font-weight: 600; color: #5E6F67; transition: color 0.2s ease; user-select: none; -webkit-tap-highlight-color: transparent; }
+        .role-tab i { font-size: 19px; color: #7C8D85; transition: color 0.2s ease; }
+        .role-tab:hover { color: #14211B; }
+        .role-tab input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; opacity: 0; cursor: pointer; }
+        .role-tab:has(input:checked) { color: #14211B; font-weight: 800; }
+        .role-tab:has(input:focus-visible) { outline: 3px solid rgba(47,111,90,0.35); outline-offset: 2px; }
+        .role-tab:has(input[value="admin"]:checked) i       { color: #14211B; }
+        .role-tab:has(input[value="ltfrb"]:checked) i       { color: #1F4E79; }
+        .role-tab:has(input[value="cooperative"]:checked) i { color: #8A4B0F; }
+        .role-tab:has(input[value="driver"]:checked) i      { color: #1F5A45; }
+        .role-hint { margin: 0 0 20px 4px; font-size: 13.5px; color: #5E6F67; }
+        .role-tabs.still .role-pill { transition: none; }
+        @media (prefers-reduced-motion: reduce) { .role-pill, .role-tab, .role-tab i { transition: none; } }
+        @media (max-width: 380px) { .role-tab { font-size: 12.5px; min-height: 62px; } .role-tab i { font-size: 17px; } }
 
         /* ── Modern split layout: gradient story panel + sign-in card ── */
         body { height: auto; min-height: 100vh; overflow: auto; background: #F1F6F3; }
@@ -94,6 +115,7 @@
         .role-swap { transition: opacity 0.18s ease; }
         .role-swap.fading { opacity: 0; }
         @media (prefers-reduced-motion: reduce) { .side-map .leaflet-tile-pane, .role-swap { transition: none; } .glass-card { animation: none; } }
+        .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
         .card-wrap { position: relative; z-index: 3; width: min(524px, 100%); }
         .card-wrap .glass-card { width: 100%; box-sizing: border-box; }
         .card-logo { display: none; }
@@ -128,7 +150,7 @@
             <div class="feats">
                 <div class="feat"><i class="fa-solid fa-users"></i> Live passenger count for every PUV</div>
                 <div class="feat"><i class="fa-solid fa-temperature-half"></i> Cabin heat alerts above 37.5&nbsp;°C</div>
-                <div class="feat"><i class="fa-solid fa-location-dot"></i> GPS map of the Bugo to Igpit route</div>
+                <div class="feat"><i class="fa-solid fa-location-dot"></i> Live GPS map of every PUV</div>
             </div>
         </div>
         <small>MaxSeat Alert · Cagayan de Oro · Map &copy; OpenStreetMap contributors{% if CARTO_KEY %}, CARTO{% endif %}</small>
@@ -154,22 +176,20 @@
         <p style="color:#5E6F67; font-size: 15px; margin-bottom: 28px;">Welcome back. Choose your role and sign in.</p>
 
         <form method="POST" onsubmit="showLoader()">
+            <div class="role-tabs" id="role-tabs" role="radiogroup" aria-label="Role" aria-describedby="role-hint">
+                <span class="role-pill" aria-hidden="true"></span>
+                <label class="role-tab"><input type="radio" name="role" value="admin" aria-label="System Administrator" checked><i class="fa-solid fa-shield-halved" aria-hidden="true"></i><span aria-hidden="true">Admin</span></label>
+                <label class="role-tab"><input type="radio" name="role" value="ltfrb" aria-label="LTFRB"><i class="fa-solid fa-landmark" aria-hidden="true"></i><span aria-hidden="true">LTFRB</span></label>
+                <label class="role-tab"><input type="radio" name="role" value="cooperative" aria-label="Transport Cooperative (OROTSCO)"><i class="fa-solid fa-building" aria-hidden="true"></i><span aria-hidden="true">Co-op</span></label>
+                <label class="role-tab"><input type="radio" name="role" value="driver" aria-label="PUV Driver"><i class="fa-solid fa-id-card" aria-hidden="true"></i><span aria-hidden="true">Driver</span></label>
+            </div>
+            <p class="role-hint role-swap" id="role-hint">Authority and enforcement · Accounts, devices and settings</p>
             <div class="input-group">
-                <select name="role" id="role-select" onchange="updateUI()">
-                    <optgroup label="Authority and enforcement">
-                        <option value="admin">System Administrator</option>
-                        <option value="ltfrb">LTFRB</option>
-                    </optgroup>
-                    <optgroup label="Transport operations">
-                        <option value="cooperative">Transport Cooperative (OROTSCO)</option>
-                        <option value="driver">PUV Driver</option>
-                    </optgroup>
-                </select>
+                <label class="sr" for="login-user">Username or ID</label>
+                <input type="text" id="login-user" name="username" placeholder="Username / ID" required>
             </div>
             <div class="input-group">
-                <input type="text" name="username" placeholder="Username / ID" required>
-            </div>
-            <div class="input-group">
+                <label class="sr" for="pwd">Password</label>
                 <input type="password" id="pwd" name="password" placeholder="Password" required>
                 <button type="button" class="peek-btn" onclick="togglePeek('pwd','eye1')"><i id="eye1" class="fa-solid fa-eye"></i></button>
             </div>
@@ -186,11 +206,17 @@
     <script src="/static/js/maxseat-map.js?v={{ ASSET_V }}"></script>
     <script>
         const roleConfig = {
-            admin:       { bg: 'bg-admin',       title: 'Admin Hub',              badge: 'admin',       label: 'System Administrator',           icon: 'fa-shield-halved' },
-            ltfrb:       { bg: 'bg-enforcer',     title: 'LTFRB Portal',           badge: 'enforcer',    label: 'LTFRB',    icon: 'fa-user-shield' },
-            cooperative: { bg: 'bg-cooperative',  title: 'Cooperative Portal',     badge: 'cooperative', label: 'Transport Cooperative (OROTSCO)', icon: 'fa-building' },
-            driver:      { bg: 'bg-driver',       title: 'Driver Operations',      badge: 'driver',      label: 'PUV Driver',                     icon: 'fa-id-card' },
+            admin:       { bg: 'bg-admin',       title: 'Admin Hub',          badge: 'admin',       label: 'System Administrator',            icon: 'fa-shield-halved',
+                           hint: 'Authority and enforcement · Accounts, devices and settings' },
+            ltfrb:       { bg: 'bg-enforcer',    title: 'LTFRB Portal',       badge: 'enforcer',    label: 'LTFRB',                           icon: 'fa-landmark',
+                           hint: 'Authority and enforcement · Violations, enforcers and reports' },
+            cooperative: { bg: 'bg-cooperative', title: 'Cooperative Portal', badge: 'cooperative', label: 'Transport Cooperative (OROTSCO)', icon: 'fa-building',
+                           hint: 'Transport operations · Your PUVs and drivers' },
+            driver:      { bg: 'bg-driver',      title: 'Driver Operations',  badge: 'driver',      label: 'PUV Driver',                      icon: 'fa-id-card',
+                           hint: 'Transport operations · Your PUV, riders and alerts' },
         };
+        const ROLE_KEYS = Object.keys(roleConfig);
+        const pickedRole = () => (document.querySelector('#role-tabs input:checked') || {}).value || 'admin';
 
         function togglePeek(inputId, iconId) {
             const input = document.getElementById(inputId);
@@ -200,9 +226,12 @@
         }
 
         function updateUI() {
-            const role = document.getElementById('role-select').value;
-            localStorage.setItem('persistentRole', role);
+            const role = pickedRole();
+            try { localStorage.setItem('persistentRole', role); } catch (e) {}
             const cfg = roleConfig[role];
+
+            // slide the white pill under the picked tab
+            document.getElementById('role-tabs').style.setProperty('--i', ROLE_KEYS.indexOf(role));
 
             // swap background
             Object.keys(roleConfig).forEach(r => {
@@ -212,25 +241,37 @@
             // update title & badge with a quick fade (instant on page load)
             const title = document.getElementById('role-title');
             const badge = document.getElementById('role-badge');
+            const hint  = document.getElementById('role-hint');
             const apply = () => {
                 title.innerText = cfg.title;
+                hint.textContent = cfg.hint;
                 badge.className = `role-badge ${cfg.badge} role-swap`;
                 badge.innerHTML = `<i class="fa-solid ${cfg.icon}"></i> ${cfg.label}`;
-                title.classList.remove('fading');
+                title.classList.remove('fading'); hint.classList.remove('fading');
             };
             if (!updateUI.ready) { updateUI.ready = true; apply(); return; }
             clearTimeout(updateUI.timer);
-            title.classList.add('fading'); badge.classList.add('fading');
+            title.classList.add('fading'); badge.classList.add('fading'); hint.classList.add('fading');
             updateUI.timer = setTimeout(apply, 180);
         }
+        document.getElementById('role-tabs').addEventListener('change', updateUI);
 
         function showLoader() { document.getElementById('loader-overlay').classList.add('active'); }
 
-        window.onload = () => {
-            const saved = localStorage.getItem('persistentRole') || 'admin';
-            const valid = Object.keys(roleConfig).includes(saved) ? saved : 'admin';
-            document.getElementById('role-select').value = valid;
+        // Pick the last role used on this device right away (before the page finishes loading),
+        // with the pill already in place instead of sliding over from Admin.
+        (() => {
+            let saved = 'admin';
+            try { saved = localStorage.getItem('persistentRole') || 'admin'; } catch (e) {}
+            const valid = ROLE_KEYS.includes(saved) ? saved : 'admin';
+            const tabs = document.getElementById('role-tabs');
+            tabs.classList.add('still');
+            document.querySelector(`#role-tabs input[value="${valid}"]`).checked = true;
             updateUI();
+            requestAnimationFrame(() => requestAnimationFrame(() => tabs.classList.remove('still')));
+        })();
+
+        window.onload = () => {
             // Background map of CDO (look only: no dragging, zooming or buttons)
             // It fades in once its tiles have drawn, so it never pops in piece by piece.
             const mapEl = document.getElementById('side-map');
