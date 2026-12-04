@@ -1,385 +1,214 @@
 {% extends "layout.html" %}
+{% from "_accounts.html" import assets, rail, head, grid, card, fact, mobile_fact, create_panel, error_box, login_and_name, mobile_email, password_field with context %}
 {% block content %}
-<style>
-    .driver-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 18px; }
-    .driver-card { background: var(--card-bg); border-radius: var(--radius-lg); border: 1px solid var(--border-color); padding: 22px; box-shadow: var(--shadow-sm); transition: box-shadow 0.2s, transform 0.2s; display: flex; flex-direction: column; gap: 14px; }
-    .driver-card:hover { box-shadow: var(--shadow-md); transform: translateY(-2px); }
-    .driver-card-top { display: flex; align-items: center; gap: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--border-color); }
-    .driver-avatar { width: 50px; height: 50px; border-radius: 50%; background: var(--primary-glow); color:var(--accent-ink); display: flex; align-items: center; justify-content: center; font-size: 20px; flex-shrink: 0; border: 2px solid color-mix(in srgb, var(--text-main) 20%, transparent); }
-    .driver-name { font-size: 15px; font-weight: 800; color: var(--text-main); }
-    .driver-id   { font-size: 11px; color: var(--text-muted); font-weight: 700; margin-top: 2px; }
-    .info-row { display: flex; align-items: center; gap: 10px; font-size: 13px; }
-    .info-icon { width: 28px; height: 28px; border-radius: 8px; background: var(--hover-bg); border: 1px solid var(--border-color); display: flex; align-items: center; justify-content: center; font-size: 11px; color:var(--accent-ink); flex-shrink: 0; }
-    .info-label { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-muted); }
-    .info-value { font-size: 13px; font-weight: 600; color: var(--text-main); }
-    .assigned-pill { display: inline-flex; align-items: center; gap: 7px; background: var(--primary-glow); color:var(--accent-ink); border: 1px solid color-mix(in srgb, var(--text-main) 20%, transparent); padding: 5px 12px; border-radius: 8px; font-size: 12px; font-weight: 700; }
-    .unassigned-pill { display: inline-flex; align-items: center; gap: 7px; background: color-mix(in srgb, var(--text-main) 8%, transparent); color: var(--text-muted); border: 1px solid var(--border-color); padding: 5px 12px; border-radius: 8px; font-size: 12px; font-weight: 700; }
-    .card-actions { display: flex; gap: 8px; margin-top: 4px; }
-    .edit-btn { flex: 1; padding: 9px; background: var(--primary); color:var(--on-primary); border: none; border-radius: var(--radius-sm); font-weight: 700; font-size: 12px; cursor: pointer; font-family: inherit; transition: all 0.2s; display: flex; align-items: center; justify-content: center; gap: 6px; }
-    .edit-btn:hover { background: var(--primary-dark); transform: translateY(-1px); }
+{{ assets() }}
 
-    /* MODAL */
-    .modal-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); backdrop-filter: blur(4px); z-index: 500; justify-content: center; align-items: center; }
-    .modal-overlay.open { display: flex; }
-    .modal-box { background: var(--card-bg); border-radius: var(--radius-lg); padding: 32px; width: 540px; max-width: 95vw; max-height: 90vh; overflow-y: auto; box-shadow: 0 20px 50px rgba(0,0,0,0.25); border: 1px solid var(--border-color); animation: fadeUp 0.25s ease; }
-    @keyframes fadeUp { from { opacity:0; transform:translateY(16px); } to { opacity:1; transform:translateY(0); } }
-    .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; }
-    .modal-title { font-size: 19px; font-weight: 800; }
-    .modal-close { background: none; border: none; color: var(--text-muted); font-size: 22px; cursor: pointer; padding: 4px 8px; border-radius: 8px; transition: color 0.2s; }
-    .modal-close:hover { color: var(--text-main); }
-    .modal-section { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; color: var(--text-muted); margin: 18px 0 10px; }
-    .modal-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-    .modal-footer { display: flex; gap: 10px; margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--border-color); }
-    .pw-choice { display: flex; gap: 18px; flex-wrap: wrap; margin-bottom: 12px; font-size: 14px; font-weight: 600; }
-    .pw-choice label { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
-    .pw-choice input { accent-color: #2F6F5A; width: 16px; height: 16px; }
-</style>
+{% set RAIL = [
+  {'key': 'all',   'label': 'All drivers', 'tint': 'driver', 'hint': 'Search drivers',      'empty': 'No drivers yet. Add your first one with Add driver.',
+   'sub': 'Your drivers. Their login is texted to them when you add them.'},
+  {'key': 'puv',   'label': 'With a PUV',  'tint': 'green',  'hint': 'Search with a PUV',   'empty': 'No driver has a PUV yet. Use Edit details to assign one.',
+   'sub': 'Drivers assigned to one of your PUVs.'},
+  {'key': 'nopuv', 'label': 'No PUV yet',  'tint': 'amber',  'hint': 'Search no PUV yet',   'empty': 'Every driver has a PUV.',
+   'sub': 'Drivers without a PUV yet. Use Edit details to assign one.'},
+] %}
 
-<div class="page-row">
+<div class="ub">
+  <div class="page-row">
     <div>
-        <div class="page-title">Manage Drivers</div>
-        <div class="page-subtitle">Add your drivers, edit their details, and assign them to your PUVs</div>
+      <h1 class="page-title">Drivers</h1>
+      <p class="page-subtitle">Add your drivers, edit their details, and assign them to your PUVs.</p>
     </div>
-    <div style="display:flex;gap:10px;flex-wrap:wrap;">
-        <a href="/dashboard" class="btn btn-outline" onclick="showLoader('Loading...')">
-            <i class="fa-solid fa-arrow-left"></i> Back to Dashboard
-        </a>
-        <button type="button" class="btn btn-primary" onclick="openAddModal()">
-            <i class="fa-solid fa-user-plus"></i> Add driver
-        </button>
-    </div>
-</div>
+  </div>
 
-{% if drivers %}
-<div class="driver-grid">
-    {% for username, driver in drivers.items() %}
-    {% set assigned_puv = puvs | selectattr('username', 'equalto', username) | first | default(None) %}
-    <div class="driver-card">
-        <!-- TOP -->
-        <div class="driver-card-top">
-            <div class="driver-avatar"><i class="fa-solid fa-user"></i></div>
-            <div style="flex:1;min-width:0;">
-                <div class="driver-name">{{ (driver | list_name) or '—' }}</div>
-                <div class="driver-id">ID:{{ username }}</div>
-            </div>
-            {% if assigned_puv %}
-                <span class="assigned-pill"><i class="fa-solid fa-bus"></i>{{ assigned_puv.plate }}</span>
-            {% else %}
-                <span class="unassigned-pill"><i class="fa-solid fa-circle-xmark"></i>Unassigned</span>
-            {% endif %}
-        </div>
+  {% if messages %}
+  <div class="flash-ok"><i class="fa-solid fa-circle-check"></i> {{ messages[0] }}</div>
+  {% endif %}
 
-        <!-- INFO ROWS -->
-        <div class="info-row">
-            <div class="info-icon"><i class="fa-solid fa-id-card"></i></div>
-            <div>
-                <div class="info-label">License</div>
-                <div class="info-value">{{ driver.license | default('—') }}</div>
-            </div>
-        </div>
-        <div class="info-row">
-            <div class="info-icon"><i class="fa-solid fa-building"></i></div>
-            <div>
-                <div class="info-label">Operator</div>
-                <div class="info-value">{{ driver.operator | default('—') }}</div>
-            </div>
-        </div>
-        <div class="info-row">
-            <div class="info-icon"><i class="fa-solid fa-phone"></i></div>
-            <div>
-                <div class="info-label">Mobile</div>
-                <div class="info-value">{{ driver.mobile | default('—') }}</div>
-            </div>
-        </div>
-        <div class="info-row">
-            <div class="info-icon"><i class="fa-solid fa-heart-pulse"></i></div>
-            <div>
-                <div class="info-label">Emergency Contact</div>
-                <div class="info-value" style="font-size:12px;">{{ driver.emergency_contact | default('—') }}</div>
-            </div>
-        </div>
+  <div class="ub-wrap">
+    {{ rail(RAIL, 'Drivers', 'Add driver') }}
 
-        <!-- ACTIONS -->
-        <div class="card-actions">
-            <button class="edit-btn" onclick="openEditModal(
-                {{ username | js }},
-                {{ driver.full_name | default('') | js }},
-                {{ driver.license | default('') | js }},
-                {{ driver.operator | default('') | js }},
-                {{ driver.mobile | default('') | js }},
-                {{ driver.emergency_contact | default('') | js }},
-                {{ driver.email | default('') | js }},
-                {{ ((assigned_puv.id | string) if assigned_puv else '') | js }}
-            )">
-                <i class="fa-solid fa-pen-to-square"></i> Edit Driver
+    <section class="ub-main">
+      {{ head() }}
+
+      {% call grid() %}
+      {% for uname, d in drivers.items() %}
+        {% set puv = puvs | selectattr('username', 'equalto', uname) | first | default(None) %}
+        {% call card(uname, 'all ' ~ ('puv' if puv else 'nopuv'),
+                     d.get('full_name','') ~ ' ' ~ uname ~ ' ' ~ d.get('license','') ~ ' ' ~ d.get('mobile','') ~ ' ' ~ d.get('email','') ~ ' ' ~ (puv.plate if puv else ''),
+                     'driver', d.get('full_name'), d | list_name, 'ID ' ~ uname,
+                     'ok' if puv else 'pending', puv.plate if puv else 'No PUV yet') %}
+          <dl class="ub-facts">
+            {{ fact('PUV', puv.plate if puv else '', 'Not assigned yet', warn=True) }}
+            {{ fact('License', d.get('license')) }}
+            {{ mobile_fact(d.get('mobile'), uname in confirmed) }}
+            {{ fact('Email', d.get('email'), 'No email') }}
+            {{ fact('Emergency', d.get('emergency_contact')) }}
+          </dl>
+          <div class="ub-actions">
+            <button type="button" class="ub-view" onclick="ceOpen(this)"
+                    data-edit='{{ {"username": uname, "full_name": d.get("full_name", ""), "license": d.get("license", ""),
+                                   "operator": d.get("operator", ""), "mobile": d.get("mobile", ""), "email": d.get("email", ""),
+                                   "emergency_contact": d.get("emergency_contact", ""), "puv": (puv.id | string) if puv else ""} | tojson }}'>
+              <i class="fa-solid fa-pen-to-square" aria-hidden="true"></i> Edit details
             </button>
-        </div>
+          </div>
+        {% endcall %}
+      {% endfor %}
+      {% endcall %}
+    </section>
+  </div>
+</div>
+
+
+{# ───── Add driver ───── #}
+{% call create_panel('Add driver', 'The login details are texted to their mobile number.', 'Add and text login',
+                     'They sign in on the MaxSeat website as Driver. They can change the password in Settings.') %}
+  <p class="cd-hint" style="--i:0;margin:0;">Drivers see their PUV, passengers and alerts when they sign in.</p>
+  {{ error_box(1) }}
+  {{ login_and_name(1, 'e.g. Juan', 'e.g. Dela Cruz') }}
+  <div class="cd-grid" style="--i:2">
+    <div class="cd-field">
+      <label class="cd-label" for="cd-license">License number</label>
+      <input id="cd-license" type="text" placeholder="e.g. L02-12-345678">
     </div>
-    {% endfor %}
-</div>
-{% else %}
-<div class="empty-state">
-    <i class="fa-solid fa-users-slash"></i>
-    <h3>No drivers yet</h3>
-    <p style="margin-bottom:16px;">Add your drivers here. They sign in with the ID number and password you give them.</p>
-    <button type="button" class="btn btn-primary" onclick="openAddModal()"><i class="fa-solid fa-user-plus"></i> Add first driver</button>
-</div>
-{% endif %}
+    <div class="cd-field">
+      <label class="cd-label" for="cd-emergency">Emergency contact</label>
+      <input id="cd-emergency" type="text" placeholder="Name and number">
+    </div>
+    {{ mobile_email('driver@email.com', True) }}
+    <div class="cd-field cd-full">
+      <label class="cd-label" for="cd-puv">Assign to a PUV (optional)</label>
+      <select id="cd-puv">
+        <option value="">Not yet</option>
+        {% for p in puvs if not p.username %}
+        <option value="{{ p.id }}">{{ p.plate }}</option>
+        {% endfor %}
+      </select>
+      <span class="cd-note">Only PUVs without a driver are listed. You can change it later in Edit details.</span>
+    </div>
+  </div>
+  {{ password_field(3) }}
+{% endcall %}
 
-<!-- ADD DRIVER MODAL -->
-<div id="add-modal" class="modal-overlay">
-    <div class="modal-box">
-        <div class="modal-header">
-            <div>
-                <div class="modal-title"><i class="fa-solid fa-user-plus" style="color:var(--accent-ink);margin-right:9px;"></i>Add driver</div>
-                <div style="font-size:12px;color:var(--text-muted);margin-top:3px;">The ID number is also their username for signing in.</div>
-            </div>
-            <button class="modal-close" onclick="closeAddModal()"><i class="fa-solid fa-xmark"></i></button>
-        </div>
 
-        <div class="modal-section">ID number</div>
-        <div class="pw-choice" role="radiogroup">
-            <label><input type="radio" name="add-idmode" value="auto" checked onchange="idMode()"> Automatic</label>
-            <label><input type="radio" name="add-idmode" value="own" onchange="idMode()"> I'll type it</label>
+{# ───── Edit driver ───── #}
+<div class="cd" id="ce" aria-hidden="true">
+  <div class="cd-overlay"></div>
+  <aside class="cd-panel" role="dialog" aria-modal="true" aria-labelledby="ce-title">
+    <div class="cd-head">
+      <div style="flex:1;">
+        <h2 id="ce-title">Edit driver</h2>
+        <p id="ce-sub"></p>
+      </div>
+      <button type="button" class="cd-x" onclick="ceClose()" aria-label="Close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+    </div>
+    <div class="cd-view">
+      <div class="cd-body cd-stagger">
+        <div class="cd-error" id="ce-error" role="alert" hidden style="--i:0"><i class="fa-solid fa-circle-exclamation" aria-hidden="true" style="margin-top:2px;"></i><span class="cd-error-text"></span></div>
+        <div class="cd-grid" style="--i:0">
+          <div class="cd-field cd-full">
+            <label class="cd-label" for="ce-full_name">Full name</label>
+            <input id="ce-full_name" type="text" placeholder="Full name">
+          </div>
+          <div class="cd-field">
+            <label class="cd-label" for="ce-license">License number</label>
+            <input id="ce-license" type="text" placeholder="e.g. L02-12-345678">
+          </div>
+          <div class="cd-field">
+            <label class="cd-label" for="ce-emergency_contact">Emergency contact</label>
+            <input id="ce-emergency_contact" type="text" placeholder="Name and number">
+          </div>
         </div>
-        <div class="form-group" id="add-id-wrap" style="display:none;">
-            <input type="text" class="form-control" id="add-id" placeholder="e.g. 2028015 or D-0015" autocomplete="off">
-            <div style="font-size:11.5px;color:var(--text-muted);margin-top:4px;">3 to 40 characters: letters, numbers, dot, dash, underscore or @.</div>
+        <div class="cd-grid" style="--i:1">
+          <div class="cd-field">
+            <label class="cd-label" for="ce-mobile">Mobile number</label>
+            <input id="ce-mobile" type="tel" inputmode="tel" placeholder="0917 123 4567">
+          </div>
+          <div class="cd-field">
+            <label class="cd-label" for="ce-email">Email (optional)</label>
+            <input id="ce-email" type="email" placeholder="driver@email.com">
+          </div>
         </div>
-
-        <div class="modal-section">Name</div>
-        <div class="modal-grid">
-            <div class="form-group">
-                <label class="form-label" for="add-first">First name</label>
-                <input type="text" class="form-control" id="add-first" placeholder="e.g. Juan">
-            </div>
-            <div class="form-group">
-                <label class="form-label" for="add-last">Last name</label>
-                <input type="text" class="form-control" id="add-last" placeholder="e.g. Dela Cruz">
-            </div>
-        </div>
-
-        <div class="modal-section">Details</div>
-        <div class="modal-grid">
-            <div class="form-group">
-                <label class="form-label" for="add-license">License number</label>
-                <input type="text" class="form-control" id="add-license" placeholder="L02-XX-XXXXXX">
-            </div>
-            <div class="form-group">
-                <label class="form-label" for="add-mobile">Mobile number <span style="font-weight:600;text-transform:none;letter-spacing:0;">(we text them their login)</span></label>
-                <input type="tel" class="form-control" id="add-mobile" placeholder="0917 123 4567">
-            </div>
-            <div class="form-group">
-                <label class="form-label" for="add-email">Email <span style="font-weight:600;text-transform:none;letter-spacing:0;">(optional)</span></label>
-                <input type="email" class="form-control" id="add-email" placeholder="driver@email.com">
-            </div>
-            <div class="form-group">
-                <label class="form-label" for="add-emergency">Emergency contact</label>
-                <input type="text" class="form-control" id="add-emergency" placeholder="Name (09XX-XXX-XXXX)">
-            </div>
-        </div>
-        <div class="form-group">
-            <label class="form-label" for="add-puv">Assign to a PUV <span style="font-weight:600;text-transform:none;letter-spacing:0;">(optional)</span></label>
-            <select class="form-control" id="add-puv">
-                <option value="">— Not yet —</option>
-                {% for puv in puvs if not puv.username %}
-                <option value="{{ puv.id }}">{{ puv.plate }}</option>
-                {% endfor %}
+        <div class="cd-grid" style="--i:2">
+          <div class="cd-field">
+            <label class="cd-label" for="ce-operator">Cooperative</label>
+            <input id="ce-operator" type="text" placeholder="Cooperative name">
+          </div>
+          <div class="cd-field">
+            <label class="cd-label" for="ce-puv">PUV</label>
+            <select id="ce-puv">
+              <option value="">No PUV</option>
+              {% for p in puvs %}
+              <option value="{{ p.id }}">{{ p.plate }}{% if p.username %} ({{ p.driver or p.username }}){% endif %}</option>
+              {% endfor %}
             </select>
+            <span class="cd-note">Picking a PUV that has a driver moves it to this driver.</span>
+          </div>
         </div>
-
-        <div class="modal-section">Password</div>
-        <div class="pw-choice" role="radiogroup">
-            <label><input type="radio" name="add-pwmode" value="auto" checked onchange="pwMode()"> Make one for me</label>
-            <label><input type="radio" name="add-pwmode" value="own" onchange="pwMode()"> I'll type it</label>
-        </div>
-        <div class="form-group" id="add-pw-wrap" style="display:none;">
-            <input type="password" class="form-control" id="add-pw" placeholder="At least 6 characters" autocomplete="new-password">
-        </div>
-
-        <div class="modal-footer">
-            <button onclick="closeAddModal()" class="btn btn-outline" style="flex:1;">Cancel</button>
-            <button onclick="addDriver()" class="btn btn-primary" style="flex:2;">
-                <i class="fa-solid fa-user-plus"></i> Add driver
-            </button>
-        </div>
+      </div>
+      <div class="cd-foot">
+        <button type="button" class="cd-cancel" onclick="ceClose()">Cancel</button>
+        <button type="button" class="cd-go" id="ce-go" data-idle="Save changes" onclick="ceSave()">
+          <span class="cd-spin" aria-hidden="true"></span>
+          <i class="fa-solid fa-floppy-disk cd-go-icon" aria-hidden="true"></i>
+          <span class="cd-go-text">Save changes</span>
+        </button>
+      </div>
     </div>
+  </aside>
 </div>
 
-<!-- EDIT DRIVER MODAL -->
-<div id="edit-modal" class="modal-overlay">
-    <div class="modal-box">
-        <div class="modal-header">
-            <div>
-                <div class="modal-title"><i class="fa-solid fa-pen-to-square" style="color:var(--accent-ink);margin-right:9px;"></i>Edit Driver</div>
-                <div style="font-size:12px;color:var(--text-muted);margin-top:3px;" id="modal-driver-id"></div>
-            </div>
-            <button class="modal-close" onclick="closeModal()"><i class="fa-solid fa-xmark"></i></button>
-        </div>
-
-        <input type="hidden" id="edit-username">
-
-        <div class="modal-section">Personal Information</div>
-        <div class="modal-grid">
-            <div class="form-group">
-                <label class="form-label">Full Name</label>
-                <input type="text" class="form-control" id="edit-full_name" placeholder="Full name">
-            </div>
-            <div class="form-group">
-                <label class="form-label">License Number</label>
-                <input type="text" class="form-control" id="edit-license" placeholder="L02-XX-XXXXXX">
-            </div>
-            <div class="form-group">
-                <label class="form-label">Email Address</label>
-                <input type="email" class="form-control" id="edit-email" placeholder="driver@email.com">
-            </div>
-            <div class="form-group">
-                <label class="form-label">Mobile Number</label>
-                <input type="text" class="form-control" id="edit-mobile" placeholder="09XX-XXX-XXXX">
-            </div>
-        </div>
-        <div class="form-group">
-            <label class="form-label">Emergency Contact</label>
-            <input type="text" class="form-control" id="edit-emergency_contact" placeholder="Name (09XX-XXX-XXXX)">
-        </div>
-
-        <div class="modal-section">Cooperative & Assignment</div>
-        <div class="modal-grid">
-            <div class="form-group">
-                <label class="form-label">Operator / Cooperative</label>
-                <input type="text" class="form-control" id="edit-operator" placeholder="Cooperative name">
-            </div>
-            <div class="form-group">
-                <label class="form-label">Assigned PUV</label>
-                <select class="form-control" id="edit-assigned_puv_id">
-                    <option value="">— No Assignment —</option>
-                    {% for puv in puvs %}
-                    <option value="{{ puv.id }}">{{ puv.plate }} ({{ puv.company }})</option>
-                    {% endfor %}
-                </select>
-            </div>
-        </div>
-
-        <div class="modal-footer">
-            <button onclick="closeModal()" class="btn btn-outline" style="flex:1;">Cancel</button>
-            <button onclick="saveDriver()" class="btn btn-primary" style="flex:2;">
-                <i class="fa-solid fa-floppy-disk"></i> Save Changes
-            </button>
-        </div>
-    </div>
-</div>
 
 <script>
-function openAddModal() {
-    ['add-id','add-first','add-last','add-license','add-mobile','add-email','add-emergency','add-pw','add-puv']
-        .forEach(function (id) { document.getElementById(id).value = ''; });
-    document.querySelector('input[name="add-pwmode"][value="auto"]').checked = true;
-    document.querySelector('input[name="add-idmode"][value="auto"]').checked = true;
-    pwMode(); idMode();
-    document.getElementById('add-modal').classList.add('open');
-    setTimeout(function () { document.getElementById('add-first').focus(); }, 50);
+/* Cooperatives add their own drivers. Driver ID numbers are 2028001, 2028002, ... */
+ACC = {
+  defaultKey: 'all',
+  endpoint: '/api/coop/drivers',
+  idRole: function () { return 'driver'; },
+  emailRequired: function () { return false; },
+  collect: function () {
+    return { fields: { license: accVal('cd-license'), emergency_contact: accVal('cd-emergency'), assigned_puv_id: accVal('cd-puv') } };
+  },
+  doneTitle: function () { return 'Driver added'; },
+  doneExtra: function (data) {
+    return data.vehicle ? '<span style="color:var(--ok);font-size:12.5px;"><i class="fa-solid fa-bus"></i> Assigned to ' + esc(data.vehicle) + '.</span><br>' : '';
+  },
+  finishKey: function () { return 'all'; }
+};
+
+/* ───── Edit a driver ───── */
+var CE_FIELDS = ['full_name', 'license', 'emergency_contact', 'mobile', 'email', 'operator'];
+var ceUser = '';
+
+function ceOpen(btn) {
+  var d = JSON.parse(btn.dataset.edit);
+  ceUser = d.username;
+  accEl('ce-sub').textContent = 'ID ' + d.username;
+  CE_FIELDS.forEach(function (f) { accEl('ce-' + f).value = d[f] || ''; });
+  accEl('ce-puv').value = d.puv || '';
+  cdError('', accEl('ce-error'));
+  cdPanel(accEl('ce'), true, 'ce-full_name');
 }
-function closeAddModal() { document.getElementById('add-modal').classList.remove('open'); }
-document.getElementById('add-modal').addEventListener('click', function (e) { if (e.target === this) closeAddModal(); });
-function idMode() {
-    var own = document.querySelector('input[name="add-idmode"]:checked').value === 'own';
-    document.getElementById('add-id-wrap').style.display = own ? 'block' : 'none';
-    if (own) document.getElementById('add-id').focus();
-}
-function pwMode() {
-    var own = document.querySelector('input[name="add-pwmode"]:checked').value === 'own';
-    document.getElementById('add-pw-wrap').style.display = own ? 'block' : 'none';
-    if (own) document.getElementById('add-pw').focus();
+function ceClose() { if (!cd.busy) cdPanel(accEl('ce'), false); }
+
+async function ceSave() {
+  if (cd.busy) return;
+  var box = accEl('ce-error'), go = accEl('ce-go');
+  var payload = { username: ceUser, assigned_puv_id: accEl('ce-puv').value };
+  CE_FIELDS.forEach(function (f) { payload[f] = accVal('ce-' + f); });
+  if (!payload.full_name) { cdError('Full name cannot be empty.', box); return; }
+  cdError('', box); cdBusy(true, go, 'Saving…', go.dataset.idle);
+  var data = {};
+  try {
+    var res = await fetch('/api/coop/update_driver', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload) });
+    data = await res.json();
+  } catch (e) { data = { error: 'No connection. Please try again.' }; }
+  if (!data.success) { cdBusy(false, go, '', go.dataset.idle); cdError(data.error || 'Could not save the changes.', box); return; }
+  go.classList.remove('busy');
+  go.querySelector('.cd-go-text').textContent = 'Saved';
+  setTimeout(function () { location.reload(); }, 600);
 }
 
-async function addDriver() {
-    var v = function (id) { return document.getElementById(id).value.trim(); };
-    var own = document.querySelector('input[name="add-pwmode"]:checked').value === 'own';
-    var ownId = document.querySelector('input[name="add-idmode"]:checked').value === 'own';
-    if (ownId && !/^[A-Za-z0-9._@-]{3,40}$/.test(v('add-id'))) { popAlert('Check the ID number', 'Use 3 to 40 letters, numbers, dot, dash, underscore or @. No spaces.', 'warning'); return; }
-    if (!v('add-first') || !v('add-last')) { popAlert('Name needed', 'Type the driver\'s first name and last name.', 'warning'); return; }
-    if (!v('add-mobile')) { popAlert('Mobile number needed', 'We text the login details to the driver’s mobile number.', 'warning'); return; }
-    if (own && document.getElementById('add-pw').value.length < 6) { popAlert('Password too short', 'Use at least 6 characters.', 'warning'); return; }
-    var payload = {
-        username: ownId ? v('add-id') : '',
-        first_name: v('add-first'), last_name: v('add-last'),
-        license: v('add-license'), mobile: v('add-mobile'), email: v('add-email'),
-        emergency_contact: v('add-emergency'), assigned_puv_id: v('add-puv'),
-        password: own ? document.getElementById('add-pw').value : ''
-    };
-    showLoader('Adding driver...');
-    var res = await fetch('/api/coop/drivers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-    var data = await res.json().catch(function () { return {}; });
-    hideLoader();
-    if (!data.success) { popAlert("Couldn't add the driver", data.error || 'Please try again.', 'error'); return; }
-    closeAddModal();
-    await Swal.fire({
-        title: 'Driver added', icon: 'success', confirmButtonColor: '#2F6F5A',
-        background: 'var(--card-bg)', color: 'var(--text-main)',
-        html: '<div style="text-align:left;font-size:14px;line-height:1.9;">'
-            + '<b>ID / Username:</b> <code style="background:#EEF5F1;padding:2px 7px;border-radius:5px;">' + esc(data.username) + '</code><br>'
-            + '<b>Password:</b> ' + (data.password ? '<code style="background:#EEF5F1;padding:2px 7px;border-radius:5px;">' + esc(data.password) + '</code>' : 'the one you typed')
-            + (data.vehicle ? '<br><b>Assigned to:</b> ' + esc(data.vehicle) : '')
-            + '<br>' + loginSentLines(data.notifications)
-            + '<span style="color:#5E6F67;font-size:12.5px;">They sign in on the MaxSeat website as <b>Driver</b>.</span>'
-            + '</div>'
-    });
-    location.reload();
-}
-
-function openEditModal(username, fullName, license, operator, mobile, ec, email, assignedPuvId) {
-    document.getElementById('edit-username').value      = username;
-    document.getElementById('modal-driver-id').textContent = 'ID: ' + username;
-    document.getElementById('edit-full_name').value     = fullName;
-    document.getElementById('edit-license').value       = license;
-    document.getElementById('edit-operator').value      = operator;
-    document.getElementById('edit-mobile').value        = mobile;
-    document.getElementById('edit-emergency_contact').value = ec;
-    document.getElementById('edit-email').value         = email;
-    document.getElementById('edit-assigned_puv_id').value  = assignedPuvId;
-    document.getElementById('edit-modal').classList.add('open');
-}
-
-function closeModal() {
-    document.getElementById('edit-modal').classList.remove('open');
-}
-
-document.getElementById('edit-modal').addEventListener('click', function(e) {
-    if (e.target === this) closeModal();
-});
-
-async function saveDriver() {
-    const username = document.getElementById('edit-username').value;
-    const payload  = {
-        username,
-        full_name:         document.getElementById('edit-full_name').value.trim(),
-        license:           document.getElementById('edit-license').value.trim(),
-        operator:          document.getElementById('edit-operator').value.trim(),
-        mobile:            document.getElementById('edit-mobile').value.trim(),
-        emergency_contact: document.getElementById('edit-emergency_contact').value.trim(),
-        email:             document.getElementById('edit-email').value.trim(),
-        assigned_puv_id:   document.getElementById('edit-assigned_puv_id').value,
-    };
-    if (!payload.full_name) { popAlert('Required', 'Full name cannot be empty.', 'warning'); return; }
-    showLoader('Saving changes...');
-    const res  = await fetch('/api/coop/update_driver', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(payload)
-    });
-    const data = await res.json();
-    hideLoader();
-    if (data.success) {
-        closeModal();
-        await Swal.fire({
-            title:'Saved', text: 'Driver profile updated successfully.',
-            icon: 'success', confirmButtonColor: '#2F6F5A',
-            background: 'var(--card-bg)', color: 'var(--text-main)'
-        });
-        location.reload();
-    } else {
-        popAlert('Error', data.error || 'Could not save changes.', 'error');
-    }
-}
+ubStart();
 </script>
 {% endblock %}

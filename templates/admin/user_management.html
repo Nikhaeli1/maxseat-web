@@ -1,242 +1,41 @@
 {% extends "layout.html" %}
+{% from "_accounts.html" import assets, rail, head, grid, card, fact, mobile_fact, create_panel, error_box, login_and_name, mobile_email, password_field with context %}
 {% block content %}
-
+{{ assets() }}
 <style>
-  /* ═══════════ Users & accounts: role list on the left, account cards on the right ═══════════ */
-  .ub, .cd { --ub-ink:#1C4A3B; --ub-ease:cubic-bezier(.22,1,.36,1); }
-  body.dark-mode .ub, body.dark-mode .cd { --ub-ink:#2F6F5A; }
+/* account details dialog (opened by View) */
+.umd { text-align:left; font-size:13.5px; }
+.umd-head { display:flex; align-items:center; gap:12px; margin-bottom:16px; }
+.umd-avatar { width:44px; height:44px; border-radius:50%; background:var(--primary-glow); color:var(--accent-ink); display:flex; align-items:center; justify-content:center; font-weight:800; flex-shrink:0; }
+.umd-name { font-size:17px; font-weight:800; }
+.umd-role { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.7px; color:var(--text-muted); }
+.umd-box { background:var(--hover-bg); border:1px solid var(--border-color); border-radius:var(--radius-sm); padding:4px 14px; margin-bottom:12px; }
+.umd-row { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:9px 0; border-bottom:1px solid var(--border-color); }
+.umd-row:last-child { border-bottom:none; }
+.umd-label { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.6px; color:var(--text-muted); flex-shrink:0; }
+.umd-value { font-weight:600; text-align:right; word-break:break-word; display:inline-flex; align-items:center; justify-content:flex-end; gap:2px; }
+.umd-code { font-family:inherit; font-variant-numeric:tabular-nums; font-size:14px; background:var(--card-bg); border:1px solid var(--border-color); padding:3px 8px; border-radius:6px; }
+.umd-icon-btn { border:1px solid var(--border-color); background:var(--card-bg); color:var(--text-muted); width:28px; height:28px; border-radius:7px; cursor:pointer; margin-left:4px; }
+.umd-icon-btn:hover { color:var(--accent-ink); border-color:var(--primary); }
+.um-pw-ok, .um-pw-pending { font-size:11px; font-weight:700; display:inline-flex; align-items:center; gap:4px; padding:3px 9px; border-radius:7px; }
+.um-pw-ok { color:var(--accent-ink); background:var(--primary-glow); }
+.um-pw-pending { color:#6E5200; background:#FBF3D6; }
 
-  /* each role has its own tint (dots and avatars) */
-  .r-admin       { --rc:#14211B; }  body.dark-mode .r-admin       { --rc:#E6EEE9; }
-  .r-ltfrb       { --rc:#1F4E79; }  body.dark-mode .r-ltfrb       { --rc:#9CC3EC; }
-  .r-enforcer    { --rc:#4B2E83; }  body.dark-mode .r-enforcer    { --rc:#C4B0EE; }
-  .r-driver      { --rc:#1F5A45; }  body.dark-mode .r-driver      { --rc:#9ED8BC; }
-  .r-cooperative { --rc:#8A4B0F; }  body.dark-mode .r-cooperative { --rc:#F0B985; }
-  .r-passenger   { --rc:#3C4A5E; }  body.dark-mode .r-passenger   { --rc:#B5C1D3; }
-
-  .ub-wrap { display:flex; flex-wrap:wrap; gap:24px; align-items:flex-start; }
-  .ub-rail { flex:1 1 240px; max-width:280px; display:flex; flex-direction:column; gap:14px; position:sticky; top:20px; }
-  .ub-main { flex:999 1 560px; min-width:0; display:flex; flex-direction:column; gap:20px; }
-
-  .ub-rail-card { background:var(--card-bg); border:1px solid var(--border-color); border-radius:22px; padding:12px; display:flex; flex-direction:column; gap:4px; }
-  .ub-rail-title { margin:6px 10px 8px; font-size:12px; font-weight:700; letter-spacing:.7px; text-transform:uppercase; color:var(--text-muted); }
-  .ub-role { display:flex; align-items:center; gap:10px; width:100%; min-height:46px; padding:0 12px; border:none; border-radius:14px; cursor:pointer;
-             font:inherit; font-size:15px; font-weight:600; color:var(--text-main); background:transparent; text-align:left; transition:background .2s, color .2s; }
-  .ub-role:hover { background:var(--hover-bg); }
-  .ub-role.on { background:var(--ub-ink); color:#FFFFFF; font-weight:800; }
-  .ub-dot { width:10px; height:10px; border-radius:50%; flex:none; background:var(--rc); transition:background .2s; }
-  .ub-role.on .ub-dot { background:var(--primary); }
-  .ub-role-label { flex:1; }
-  .ub-count { display:inline-flex; align-items:center; justify-content:center; min-width:26px; height:22px; padding:0 6px; border-radius:999px;
-              font-size:12px; font-weight:800; background:var(--hover-bg); color:var(--text-main); transition:background .2s, color .2s; }
-  .ub-role.on .ub-count { background:var(--primary); color:#14211B; }
-
-  .ub-create { display:flex; align-items:center; justify-content:center; gap:10px; width:100%; height:54px; border:none; border-radius:16px;
-               background:var(--ub-ink); color:#FFFFFF; font:inherit; font-size:16px; font-weight:800; cursor:pointer;
-               box-shadow:0 14px 28px -18px rgba(28,74,59,.9); transition:transform .2s var(--ub-ease), box-shadow .2s; }
-  .ub-create:hover { transform:translateY(-2px); box-shadow:0 18px 30px -16px rgba(28,74,59,.9); }
-  .ub-create:active { transform:translateY(0) scale(.98); }
-
-  .ub-head { display:flex; flex-wrap:wrap; align-items:flex-end; justify-content:space-between; gap:14px; }
-  .ub-title { margin:0; font-size:28px; font-weight:800; letter-spacing:-.3px; display:flex; align-items:center; gap:10px; }
-  .ub-title-count { display:inline-flex; align-items:center; justify-content:center; min-width:30px; height:28px; padding:0 8px; border-radius:999px;
-                    background:var(--primary); color:#14211B; font-size:15px; font-weight:800; }
-  .ub-sub { margin:4px 0 0; font-size:15px; color:var(--text-muted); }
-  .ub-search { display:flex; align-items:center; gap:8px; height:46px; padding:0 14px; background:var(--card-bg); border:1.5px solid var(--border-color);
-               border-radius:14px; min-width:250px; transition:border-color .2s, box-shadow .2s; }
-  .ub-search:focus-within { border-color:var(--accent-ink); box-shadow:0 0 0 4px var(--primary-glow); }
-  .ub-search i { color:var(--text-muted); }
-  .ub-search input { border:none; outline:none; background:transparent; font:inherit; font-size:15px; width:100%; color:var(--text-main); }
-
-  .ub-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:18px; }
-  .ub-grid[hidden] { display:none; }
-  .ub-card { background:var(--card-bg); border:1px solid var(--border-color); border-radius:20px; padding:18px; display:flex; flex-direction:column; gap:14px;
-             box-shadow:0 16px 36px -30px rgba(20,33,27,.4); transition:transform .2s var(--ub-ease), box-shadow .2s; }
-  .ub-card:hover { transform:translateY(-2px); box-shadow:0 22px 40px -28px rgba(20,33,27,.45); }
-  .ub-grid.ub-in .ub-card { animation:ubUp .42s var(--ub-ease) both; animation-delay:calc(var(--i, 0) * 35ms); }
-  @keyframes ubUp { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:none; } }
-
-  .ub-card-top { display:flex; align-items:center; gap:12px; }
-  .ub-avatar { display:inline-flex; align-items:center; justify-content:center; flex:none; width:46px; height:46px; border-radius:50%;
-               font-size:15px; font-weight:800; color:var(--rc); background:color-mix(in srgb, var(--rc) 16%, var(--card-bg)); }
-  .ub-name { margin:0; font-size:17px; font-weight:800; overflow-wrap:anywhere; }
-  .ub-id { font-size:13px; color:var(--text-muted); }
-  .ub-pill { display:inline-flex; align-items:center; height:26px; padding:0 10px; border-radius:999px; font-size:12.5px; font-weight:700; white-space:nowrap; flex:none; }
-  .ub-pill.ok      { background:color-mix(in srgb, #2F6F5A 14%, var(--card-bg)); color:var(--accent-ink); }
-  .ub-pill.pending { background:#FBF3D6; color:#6E5200; }
-  body.dark-mode .ub-pill.pending { background:rgba(198,242,78,.15); color:#C6F24E; }
-  .ub-pill.self    { background:var(--hover-bg); color:var(--text-muted); }
-
-  .ub-facts { margin:0; display:grid; grid-template-columns:96px minmax(0, 1fr); row-gap:8px; column-gap:10px; font-size:14px; padding:12px 14px;
-              background:var(--hover-bg); border-radius:14px; }
-  .ub-facts dt { color:var(--text-muted); }
-  .ub-facts dd { margin:0; font-weight:600; min-width:0; overflow-wrap:anywhere; display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
-  .ub-facts dd.none { color:var(--text-muted); font-style:italic; font-weight:500; }
-  .ub-facts dd.warn { color:var(--warn-ink); }
-  .ub-facts .ub-check { color:var(--accent-ink); font-size:13px; }
-  .ub-facts .ub-uncheck { color:var(--text-muted); font-size:12px; font-weight:600; font-style:normal; }
-
-  .ub-actions { display:flex; gap:8px; }
-  .ub-view { flex:1; height:42px; border:1.5px solid var(--border-color); border-radius:12px; background:var(--card-bg); color:var(--accent-ink);
-             font:inherit; font-size:14px; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:7px; transition:border-color .2s, background .2s; }
-  .ub-view:hover { border-color:var(--accent-ink); background:var(--hover-bg); }
-  .ub-del { width:42px; height:42px; border:1.5px solid var(--border-color); border-radius:12px; background:var(--card-bg); color:var(--text-muted); cursor:pointer; transition:color .2s, border-color .2s; }
-  .ub-del:hover { color:#A3341F; border-color:#E8C3BA; }
-  body.dark-mode .ub-del:hover { color:#F2A08E; border-color:#6B3A30; }
-
-  .ub-empty { grid-column:1 / -1; text-align:center; padding:48px 16px; color:var(--text-muted); background:var(--card-bg); border:1.5px dashed var(--border-color); border-radius:20px; font-size:15px; }
-  .ub-empty i { display:block; font-size:28px; margin-bottom:10px; opacity:.35; }
-
-  /* account details dialog (opened by View) */
-  .umd { text-align:left; font-size:13.5px; }
-  .umd-head { display:flex; align-items:center; gap:12px; margin-bottom:16px; }
-  .umd-avatar { width:44px; height:44px; border-radius:50%; background:var(--primary-glow); color:var(--accent-ink); display:flex; align-items:center; justify-content:center; font-weight:800; flex-shrink:0; }
-  .umd-name { font-size:17px; font-weight:800; }
-  .umd-role { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.7px; color:var(--text-muted); }
-  .umd-box { background:var(--hover-bg); border:1px solid var(--border-color); border-radius:var(--radius-sm); padding:4px 14px; margin-bottom:12px; }
-  .umd-row { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:9px 0; border-bottom:1px solid var(--border-color); }
-  .umd-row:last-child { border-bottom:none; }
-  .umd-label { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.6px; color:var(--text-muted); flex-shrink:0; }
-  .umd-value { font-weight:600; text-align:right; word-break:break-word; display:inline-flex; align-items:center; justify-content:flex-end; gap:2px; }
-  .umd-code { font-family:inherit; font-variant-numeric:tabular-nums; font-size:14px; background:var(--card-bg); border:1px solid var(--border-color); padding:3px 8px; border-radius:6px; }
-  .umd-icon-btn { border:1px solid var(--border-color); background:var(--card-bg); color:var(--text-muted); width:28px; height:28px; border-radius:7px; cursor:pointer; margin-left:4px; }
-  .umd-icon-btn:hover { color:var(--accent-ink); border-color:var(--primary); }
-  .um-pw-ok, .um-pw-pending { font-size:11px; font-weight:700; display:inline-flex; align-items:center; gap:4px; padding:3px 9px; border-radius:7px; }
-  .um-pw-ok { color:var(--accent-ink); background:var(--primary-glow); }
-  .um-pw-pending { color:#6E5200; background:#FBF3D6; }
-
-  /* ═══════════ Create account: side panel ═══════════ */
-  .cd { position:fixed; inset:0; z-index:1040; visibility:hidden; transition:visibility 0s linear .45s; }
-  .cd.open { visibility:visible; transition-delay:0s; }
-  .cd-overlay { position:absolute; inset:0; background:rgba(20,33,27,.45); opacity:0; transition:opacity .35s ease; backdrop-filter:blur(2px); }
-  .cd.open .cd-overlay { opacity:1; }
-  .cd-panel { position:absolute; top:0; right:0; bottom:0; width:min(540px, 100vw); background:var(--card-bg); display:flex; flex-direction:column;
-              box-shadow:-30px 0 60px -30px rgba(0,0,0,.5); transform:translateX(104%); transition:transform .45s cubic-bezier(.22,1,.36,1); }
-  .cd.open .cd-panel { transform:none; }
-  .cd-head { display:flex; align-items:flex-start; gap:12px; padding:26px 28px 18px; border-bottom:1px solid var(--border-color); }
-  .cd-head h2 { margin:0; font-size:24px; font-weight:800; }
-  .cd-head p { margin:4px 0 0; font-size:14.5px; color:var(--text-muted); }
-  .cd-x { width:42px; height:42px; flex:none; border:1.5px solid var(--border-color); border-radius:12px; background:var(--card-bg); color:var(--text-main);
-          cursor:pointer; font-size:17px; transition:transform .25s var(--ub-ease, ease), border-color .2s; }
-  .cd-x:hover { transform:rotate(90deg); border-color:var(--accent-ink); }
-
-  .cd-view { flex:1; min-height:0; display:flex; flex-direction:column; transition:opacity .25s ease, transform .3s cubic-bezier(.22,1,.36,1); }
-  .cd-view[hidden] { display:none; }
-  .cd-view.leaving { opacity:0; transform:translateX(-18px); }
-  .cd-body { flex:1; overflow-y:auto; padding:22px 28px; display:flex; flex-direction:column; gap:20px; }
-  .cd-foot { display:flex; gap:10px; padding:18px 28px; border-top:1px solid var(--border-color); background:var(--hover-bg); }
-
-  /* sections slide up one after another when the panel opens */
-  .cd.open .cd-stagger > * { animation:cdUp .5s cubic-bezier(.22,1,.36,1) both; animation-delay:calc(var(--i, 0) * 55ms + 120ms); }
-  @keyframes cdUp { from { opacity:0; transform:translateY(14px); } to { opacity:1; transform:none; } }
-
-  .cd-label { display:block; font-size:13px; font-weight:700; color:var(--text-muted); margin-bottom:6px; }
-  .cd-seg { position:relative; display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:5px; padding:5px; background:var(--hover-bg); border-radius:16px; }
-  .cd-seg-thumb { position:absolute; top:5px; bottom:5px; left:5px; width:calc(50% - 7.5px); border-radius:12px; background:var(--ub-ink, #1C4A3B);
-                  box-shadow:0 8px 18px -10px rgba(28,74,59,.9); transition:transform .4s cubic-bezier(.22,1,.36,1); }
-  .cd-seg[data-role="cooperative"] .cd-seg-thumb { transform:translateX(calc(100% + 5px)); }
-  .cd-seg button { position:relative; z-index:1; display:flex; align-items:center; justify-content:center; gap:8px; height:48px; border:none; border-radius:12px;
-                   background:transparent; font:inherit; font-size:15px; font-weight:800; color:var(--text-main); cursor:pointer; transition:color .3s; }
-  .cd-seg button[aria-pressed="true"] { color:#FFFFFF; }
-  .cd-hint { margin:8px 0 0; font-size:13.5px; color:var(--text-muted); }
-  .cd-swap { animation:cdSwap .35s cubic-bezier(.22,1,.36,1) both; }
-  @keyframes cdSwap { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
-
-  .cd-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:14px; }
-  .cd-full { grid-column:1 / -1; }
-  .cd-fields { display:contents; }
-  .cd-fields[hidden] { display:none; }
-  .cd-field input { width:100%; height:48px; padding:0 14px; border:1.5px solid var(--border-color); border-radius:14px; background:var(--card-bg);
-                    font:inherit; font-size:15.5px; color:var(--text-main); transition:border-color .2s, box-shadow .2s; }
-  .cd-field input:focus { outline:none; border-color:var(--accent-ink); box-shadow:0 0 0 4px var(--primary-glow); }
-  .cd-field input[readonly] { background:var(--hover-bg); font-weight:800; color:var(--accent-ink); letter-spacing:.3px; }
-  .cd-note { display:block; margin-top:5px; font-size:12.5px; color:var(--text-muted); }
-  .cd-auto { position:relative; }
-  .cd-auto .cd-tag { position:absolute; right:10px; top:50%; transform:translateY(-50%); font-size:11.5px; font-weight:800; padding:3px 9px; border-radius:999px;
-                     background:var(--primary); color:#14211B; pointer-events:none; transition:opacity .2s; }
-  .cd-auto.own .cd-tag { opacity:0; }
-  .cd-mini { background:none; border:none; padding:0; font:inherit; font-size:12.5px; font-weight:700; color:var(--accent-ink); cursor:pointer; text-decoration:underline; text-underline-offset:2px; }
-  .cd-pw-row { display:flex; gap:8px; }
-  .cd-pw-row .cd-auto { flex:1; }
-  .cd-btn-small { height:48px; padding:0 14px; border:1.5px solid var(--border-color); border-radius:14px; background:var(--card-bg); color:var(--accent-ink);
-                  font:inherit; font-size:13.5px; font-weight:700; cursor:pointer; white-space:nowrap; }
-  .cd-btn-small:hover { border-color:var(--accent-ink); }
-  .cd-btn-small[hidden] { display:none; }
-
-  /* Auto / Type it switch for username and password */
-  .cd-label-row { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:7px; }
-  .cd-label-row .cd-label { margin:0; }
-  .cd-mode { position:relative; display:inline-grid; grid-template-columns:1fr 1fr; padding:3px; border-radius:11px;
-             background:var(--hover-bg); border:1px solid var(--border-color); flex:none; }
-  .cd-mode-thumb { position:absolute; top:3px; bottom:3px; left:3px; width:calc(50% - 3px); border-radius:8px; background:var(--ub-ink);
-                   box-shadow:0 6px 14px -8px rgba(28,74,59,.9); transition:transform .38s cubic-bezier(.22,1,.36,1); }
-  .cd-mode[data-mode="type"] .cd-mode-thumb { transform:translateX(100%); }
-  .cd-mode button { position:relative; z-index:1; display:inline-flex; align-items:center; justify-content:center; gap:6px; height:30px; padding:0 12px;
-                    border:none; background:transparent; font:inherit; font-size:12.5px; font-weight:800; color:var(--text-muted); cursor:pointer; white-space:nowrap; transition:color .25s; }
-  .cd-mode button[aria-pressed="true"] { color:#FFFFFF; }
-  .cd-field input { transition:border-color .2s, box-shadow .2s, background .25s, color .25s; }
-  .cd-flash { animation:cdFlash .45s ease; }
-  @keyframes cdFlash { from { box-shadow:0 0 0 6px var(--primary-glow); } to { box-shadow:0 0 0 0 transparent; } }
-
-  .cd-error { display:flex; gap:9px; align-items:flex-start; padding:12px 14px; border-radius:12px; background:#FBF3D6; color:#6E5200; font-size:14px; font-weight:600; }
-  body.dark-mode .cd-error { background:rgba(198,242,78,.12); color:#C6F24E; }
-  .cd-error[hidden] { display:none; }
-  .cd-error.shake { animation:cdShake .4s ease; }
-  @keyframes cdShake { 20%, 60% { transform:translateX(-5px); } 40%, 80% { transform:translateX(5px); } }
-
-  .cd-cancel { height:50px; padding:0 20px; border:1.5px solid var(--border-color); border-radius:14px; background:var(--card-bg); color:var(--text-main);
-               font:inherit; font-size:15px; font-weight:700; cursor:pointer; }
-  .cd-go { flex:1; position:relative; display:flex; align-items:center; justify-content:center; gap:9px; height:50px; border:none; border-radius:14px;
-           background:var(--ub-ink, #1C4A3B); color:#FFFFFF; font:inherit; font-size:15.5px; font-weight:800; cursor:pointer; overflow:hidden;
-           transition:transform .2s cubic-bezier(.22,1,.36,1), opacity .2s; }
-  .cd-go:hover { transform:translateY(-1px); }
-  .cd-go:active { transform:scale(.98); }
-  .cd-go:disabled { opacity:.75; cursor:default; transform:none; }
-  .cd-go .cd-spin { display:none; width:18px; height:18px; border-radius:50%; border:2.5px solid rgba(255,255,255,.35); border-top-color:#FFFFFF; animation:cdSpin .8s linear infinite; }
-  .cd-go.busy .cd-spin { display:block; }
-  .cd-go.busy .cd-go-icon { display:none; }
-  @keyframes cdSpin { to { transform:rotate(360deg); } }
-
-  /* success */
-  .cd-done { flex:1; padding:40px 28px; display:flex; flex-direction:column; align-items:center; gap:16px; text-align:center; overflow-y:auto; }
-  .cd-done-icon { display:flex; align-items:center; justify-content:center; width:80px; height:80px; border-radius:50%; background:var(--ub-ink, #1C4A3B); color:#FFFFFF; font-size:34px; }
-  .cd-view.entering .cd-done-icon { animation:cdPop .55s cubic-bezier(.34,1.56,.64,1) both; }
-  .cd-view.entering .cd-done > :not(.cd-done-icon) { animation:cdUp .45s cubic-bezier(.22,1,.36,1) both; animation-delay:calc(var(--i, 0) * 70ms + 160ms); }
-  @keyframes cdPop { from { opacity:0; transform:scale(.4); } to { opacity:1; transform:none; } }
-  .cd-done h3 { margin:0; font-size:24px; font-weight:800; }
-  .cd-done-grid { width:100%; display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; text-align:left; }
-  .cd-done-box { padding:14px 16px; border-radius:14px; background:var(--hover-bg); }
-  .cd-done-box span { display:block; font-size:12.5px; color:var(--text-muted); }
-  .cd-done-box b { font-size:18px; overflow-wrap:anywhere; }
-  .cd-sent { width:100%; padding:12px 14px; border-radius:12px; background:var(--hover-bg); text-align:left; line-height:1.8; }
-  .cd-done-actions { width:100%; display:flex; gap:10px; margin-top:6px; }
-  .cd-done-actions button { flex:1; height:50px; border-radius:14px; font:inherit; font-size:15px; font-weight:800; cursor:pointer; }
-
-  @media (max-width: 720px) {
-    /* on a phone the account types become one row of chips you can swipe */
-    .ub-rail { flex:1 1 100%; min-width:0; max-width:none; position:static; }
-    .ub-rail-card { flex-direction:row; overflow-x:auto; padding:8px; gap:6px; scrollbar-width:none; }
-    .ub-rail-card::-webkit-scrollbar { display:none; }
-    .ub-rail-title { display:none; }
-    .ub-role { width:auto; flex:none; min-height:40px; white-space:nowrap; }
-    .ub-search { flex:1 1 100%; min-width:0; }
-    .cd-head, .cd-body, .cd-foot { padding-left:18px; padding-right:18px; }
-    .cd-grid, .cd-done-grid { grid-template-columns:1fr; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .cd, .cd-overlay, .cd-panel, .cd-view, .cd-seg-thumb, .cd-mode-thumb, .ub-card, .ub-create { transition:none !important; }
-    .cd.open .cd-stagger > *, .cd-swap, .ub-grid.ub-in .ub-card, .cd-view.entering .cd-done-icon,
-    .cd-view.entering .cd-done > *, .cd-error.shake, .cd-flash { animation:none !important; }
-  }
 </style>
 
-{% set ROLE_INFO = [
-  ('admin',       'System admins',   'System admin accounts are set up by the developers.',                          'Search admins'),
-  ('ltfrb',       'LTFRB admins',    'You create LTFRB admin accounts. Their login is texted to them.',              'Search LTFRB admins'),
-  ('enforcer',    'Field enforcers', 'LTFRB admins add field enforcers. You can view or remove any account.',        'Search enforcers'),
-  ('driver',      'Drivers',         'Cooperatives add their drivers. You can view or remove any account.',          'Search drivers'),
-  ('cooperative', 'Cooperatives',    'You create cooperative accounts. Their login is texted to them.',              'Search cooperatives'),
-  ('passenger',   'Passengers',      'Passengers sign up by themselves in the mobile app.',                          'Search passengers'),
+{% set RAIL = [
+  {'key': 'admin',       'label': 'System admins',   'tint': 'admin',       'hint': 'Search admins',        'empty': 'No system admins yet.',
+   'sub': 'System admin accounts are set up by the developers.'},
+  {'key': 'ltfrb',       'label': 'LTFRB admins',    'tint': 'ltfrb',       'hint': 'Search LTFRB admins',  'empty': 'No LTFRB admins yet.',
+   'sub': 'You create LTFRB admin accounts. Their login is texted to them.'},
+  {'key': 'enforcer',    'label': 'Field enforcers', 'tint': 'enforcer',    'hint': 'Search enforcers',     'empty': 'No field enforcers yet.',
+   'sub': 'LTFRB admins add field enforcers. You can view or remove any account.'},
+  {'key': 'driver',      'label': 'Drivers',         'tint': 'driver',      'hint': 'Search drivers',       'empty': 'No drivers yet.',
+   'sub': 'Cooperatives add their drivers. You can view or remove any account.'},
+  {'key': 'cooperative', 'label': 'Cooperatives',    'tint': 'cooperative', 'hint': 'Search cooperatives',  'empty': 'No cooperatives yet.',
+   'sub': 'You create cooperative accounts. Their login is texted to them.'},
+  {'key': 'passenger',   'label': 'Passengers',      'tint': 'passenger',   'hint': 'Search passengers',    'empty': 'No passengers yet.',
+   'sub': 'Passengers sign up by themselves in the mobile app.'},
 ] %}
 
 <div class="ub">
@@ -252,303 +51,147 @@
   {% endif %}
 
   <div class="ub-wrap">
-    <nav class="ub-rail" aria-label="Account types">
-      <div class="ub-rail-card">
-        <p class="ub-rail-title">Account types</p>
-        {% for rkey, label, sub, hint in ROLE_INFO %}
-        {% set n = users_db.values() | selectattr('role', 'equalto', rkey) | list | length %}
-        <button type="button" class="ub-role r-{{ rkey }}" data-role="{{ rkey }}" aria-pressed="false" onclick="ubPick({{ rkey|js }})">
-          <span class="ub-dot" aria-hidden="true"></span>
-          <span class="ub-role-label">{{ label }}</span>
-          <span class="ub-count" id="ub-count-{{ rkey }}">{{ n }}</span>
-        </button>
-        {% endfor %}
-      </div>
-      <button type="button" class="ub-create" id="ub-create" onclick="cdOpen()">
-        <i class="fa-solid fa-user-plus" aria-hidden="true"></i> Create account
-      </button>
-    </nav>
+    {{ rail(RAIL, 'Account types', 'Create account') }}
 
     <section class="ub-main">
-      <div class="ub-head">
-        <div>
-          <h2 class="ub-title"><span id="ub-title">LTFRB admins</span> <span class="ub-title-count" id="ub-title-count">0</span></h2>
-          <p class="ub-sub" id="ub-sub"></p>
-        </div>
-        <label class="ub-search">
-          <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
-          <input type="search" id="ub-search" aria-label="Search accounts" placeholder="Search" oninput="ubFilter(this.value)" autocomplete="off">
-        </label>
-      </div>
+      {{ head() }}
 
-      {% for rkey, label, sub, hint in ROLE_INFO %}
-      {% set accounts = users_db.items() | selectattr('1.role', 'equalto', rkey) | list %}
-      <div class="ub-grid" id="ub-grid-{{ rkey }}" data-role="{{ rkey }}" data-label="{{ label }}" data-sub="{{ sub }}" data-hint="{{ hint }}" hidden>
-        {% for uname, u in accounts %}
+      {% call grid() %}
+      {% for uname, u in users_db.items() if u.get('role') in ('admin', 'ltfrb', 'enforcer', 'driver', 'cooperative', 'passenger') %}
+        {% set rkey = u.get('role') %}
         {% set x = extras.get(uname, {}) %}
-        {% set initials = (u.get('full_name', '?') ~ ' ').split()[:2] | map('first') | join | upper %}
-        {% set pending = u.get('must_change_password', False) %}
-        <article class="ub-card r-{{ rkey }}" data-username="{{ uname }}" data-role="{{ rkey }}" style="--i:{{ loop.index0 if loop.index0 < 12 else 12 }}"
-                 data-search="{{ (u.get('full_name','') ~ ' ' ~ uname ~ ' ' ~ u.get('mobile','') ~ ' ' ~ u.get('email','') ~ ' ' ~ u.get('organization','') ~ ' ' ~ u.get('operator','')) | lower }}">
-          <div class="ub-card-top">
-            <span class="ub-avatar" aria-hidden="true">{{ initials }}</span>
-            <div style="flex:1;min-width:0;">
-              <h3 class="ub-name">{{ (u | list_name) or '—' }}</h3>
-              <span class="ub-id">{{ 'ID' if rkey != 'passenger' else '@' }} {{ uname }}</span>
-            </div>
-            {% if rkey == 'passenger' %}
-              <span class="ub-pill self">Self-registered</span>
-            {% elif pending %}
-              <span class="ub-pill pending">Reset pending</span>
-            {% else %}
-              <span class="ub-pill ok">Active</span>
-            {% endif %}
-          </div>
-
+        {% if rkey == 'passenger' %}{% set pill = ('self', 'Self-registered') %}
+        {% elif u.get('must_change_password') %}{% set pill = ('pending', 'Reset pending') %}
+        {% else %}{% set pill = ('ok', 'Active') %}{% endif %}
+        {% call card(uname, rkey, u.get('full_name','') ~ ' ' ~ uname ~ ' ' ~ u.get('mobile','') ~ ' ' ~ u.get('email','') ~ ' ' ~ u.get('organization','') ~ ' ' ~ u.get('operator',''),
+                     rkey, u.get('full_name'), u | list_name, ('@ ' if rkey == 'passenger' else 'ID ') ~ uname, pill[0], pill[1]) %}
           <dl class="ub-facts">
             {% if rkey == 'admin' %}
-              <dt>Department</dt><dd {% if not u.get('department') %}class="none"{% endif %}>{{ u.get('department') or 'Not set' }}</dd>
+              {{ fact('Department', u.get('department')) }}
             {% elif rkey == 'ltfrb' %}
-              <dt>Office</dt><dd {% if not u.get('office') %}class="none"{% endif %}>{{ u.get('office') or 'Not set' }}</dd>
-              <dt>Position</dt><dd {% if not u.get('position') %}class="none"{% endif %}>{{ u.get('position') or 'Not set' }}</dd>
+              {{ fact('Office', u.get('office')) }}
+              {{ fact('Position', u.get('position')) }}
             {% elif rkey == 'enforcer' %}
-              <dt>Badge no.</dt><dd {% if not u.get('badge') %}class="none"{% endif %}>{{ u.get('badge') or 'Not set' }}</dd>
-              <dt>Precinct</dt><dd {% if not u.get('precinct') %}class="none"{% endif %}>{{ u.get('precinct') or 'Not set' }}</dd>
+              {{ fact('Badge no.', u.get('badge')) }}
+              {{ fact('Station', u.get('precinct')) }}
             {% elif rkey == 'driver' %}
-              <dt>Cooperative</dt><dd {% if not u.get('operator') %}class="none"{% endif %}>{{ u.get('operator') or 'Not set' }}</dd>
-              <dt>PUV</dt><dd {% if not x.get('puv') %}class="warn"{% endif %}>{{ x.get('puv') or 'Not assigned yet' }}</dd>
+              {{ fact('Cooperative', u.get('operator')) }}
+              {{ fact('PUV', x.get('puv'), 'Not assigned yet', warn=True) }}
             {% elif rkey == 'cooperative' %}
-              <dt>Cooperative</dt><dd {% if not u.get('organization') %}class="none"{% endif %}>{{ u.get('organization') or 'Not set' }}</dd>
+              {{ fact('Cooperative', u.get('organization')) }}
               <dt>Fleet</dt><dd>{{ x.get('fleet', 0) }} PUV{{ '' if x.get('fleet', 0) == 1 else 's' }}</dd>
             {% endif %}
-            {% if rkey != 'admin' %}
-              <dt>Mobile</dt>
-              {% if u.get('mobile') %}
-              <dd>{{ u.get('mobile') }}
-                {% if x.get('mobile_ok') %}<i class="fa-solid fa-circle-check ub-check" title="Confirmed" aria-label="Confirmed"></i>
-                {% elif rkey == 'passenger' %}<span class="ub-uncheck">(not confirmed)</span>{% endif %}
-              </dd>
-              {% else %}
-              <dd class="none">No number</dd>
-              {% endif %}
-            {% endif %}
-            <dt>Email</dt><dd class="{{ '' if u.get('email') else 'none' }}">{{ u.get('email') or 'No email' }}</dd>
+            {% if rkey != 'admin' %}{{ mobile_fact(u.get('mobile'), x.get('mobile_ok'), rkey == 'passenger') }}{% endif %}
+            {{ fact('Email', u.get('email'), 'No email') }}
             {% if rkey in ('enforcer', 'driver') and u.get('created_by') %}
-              <dt>Added by</dt><dd>{{ u.get('created_by') }}</dd>
+              {{ fact('Added by', u.get('created_by')) }}
             {% elif rkey == 'passenger' and x.get('joined') %}
-              <dt>Joined</dt><dd>{{ x.get('joined') }}</dd>
+              {{ fact('Joined', x.get('joined')) }}
             {% endif %}
           </dl>
-
           <div class="ub-actions">
             <button type="button" class="ub-view" onclick="umView({{ uname|js }})"><i class="fa-solid fa-eye" aria-hidden="true"></i> View details</button>
             {% if uname != request.session.get('username') %}
             <button type="button" class="ub-del" onclick="umDelete({{ uname|js }})" aria-label="Remove {{ uname }}" title="Remove account"><i class="fa-solid fa-trash" aria-hidden="true"></i></button>
             {% endif %}
           </div>
-        </article>
-        {% endfor %}
-        <div class="ub-empty" data-empty {% if accounts %}hidden{% endif %}>
-          <i class="fa-regular fa-user" aria-hidden="true"></i>
-          <span data-empty-text>No {{ label | lower }} yet.</span>
-        </div>
-      </div>
+        {% endcall %}
       {% endfor %}
+      {% endcall %}
     </section>
   </div>
 </div>
 
 
-<!-- ═══════════ Create account: side panel ═══════════ -->
-<div class="cd" id="cd" aria-hidden="true">
-  <div class="cd-overlay" onclick="cdClose()"></div>
-  <aside class="cd-panel" role="dialog" aria-modal="true" aria-labelledby="cd-title">
-    <div class="cd-head">
-      <div style="flex:1;">
-        <h2 id="cd-title">Create account</h2>
-        <p>The login details are texted to their mobile number.</p>
-      </div>
-      <button type="button" class="cd-x" onclick="cdClose()" aria-label="Close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+{% call create_panel('Create account', 'The login details are texted to their mobile number.', 'Create and text login',
+                     'They can sign in right away and change the password anytime in Settings.') %}
+  <div style="--i:0">
+    <span class="cd-label" id="cd-type-label">Account type</span>
+    <div class="cd-seg" id="cd-seg" data-role="ltfrb" role="group" aria-labelledby="cd-type-label">
+      <span class="cd-seg-thumb" aria-hidden="true"></span>
+      <button type="button" data-r="ltfrb" aria-pressed="true" onclick="cdRole('ltfrb')"><i class="fa-solid fa-landmark" aria-hidden="true"></i> LTFRB admin</button>
+      <button type="button" data-r="cooperative" aria-pressed="false" onclick="cdRole('cooperative')"><i class="fa-solid fa-building" aria-hidden="true"></i> Cooperative</button>
     </div>
+    <p class="cd-hint" id="cd-hint"></p>
+  </div>
 
-    <!-- form -->
-    <div class="cd-view" id="cd-form">
-      <div class="cd-body cd-stagger">
-        <div style="--i:0">
-          <span class="cd-label" id="cd-type-label">Account type</span>
-          <div class="cd-seg" id="cd-seg" data-role="ltfrb" role="group" aria-labelledby="cd-type-label">
-            <span class="cd-seg-thumb" aria-hidden="true"></span>
-            <button type="button" data-r="ltfrb" aria-pressed="true" onclick="cdRole('ltfrb')"><i class="fa-solid fa-landmark" aria-hidden="true"></i> LTFRB admin</button>
-            <button type="button" data-r="cooperative" aria-pressed="false" onclick="cdRole('cooperative')"><i class="fa-solid fa-building" aria-hidden="true"></i> Cooperative</button>
-          </div>
-          <p class="cd-hint" id="cd-hint"></p>
-        </div>
+  {{ error_box(1) }}
+  {{ login_and_name(1, 'e.g. Rosa', 'e.g. Lim') }}
 
-        <div class="cd-error" id="cd-error" role="alert" hidden style="--i:1"><i class="fa-solid fa-circle-exclamation" aria-hidden="true" style="margin-top:2px;"></i><span id="cd-error-text"></span></div>
-
-        <div class="cd-grid" style="--i:1">
-          <div class="cd-field cd-full">
-            <div class="cd-label-row">
-              <label class="cd-label" for="cd-id">Username (ID number)</label>
-              <div class="cd-mode" id="cd-id-mode" data-mode="auto" role="group" aria-label="How to set the username">
-                <span class="cd-mode-thumb" aria-hidden="true"></span>
-                <button type="button" data-m="auto" aria-pressed="true" onclick="cdMode('id', 'auto')"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Auto</button>
-                <button type="button" data-m="type" aria-pressed="false" onclick="cdMode('id', 'type')"><i class="fa-solid fa-keyboard" aria-hidden="true"></i> Type it</button>
-              </div>
-            </div>
-            <div class="cd-auto" id="cd-id-wrap">
-              <input id="cd-id" type="text" readonly autocomplete="off" autocapitalize="off" spellcheck="false" value="…">
-              <span class="cd-tag">Auto</span>
-            </div>
-            <span class="cd-note" id="cd-id-note"></span>
-          </div>
-          <div class="cd-field">
-            <label class="cd-label" for="cd-first">First name</label>
-            <input id="cd-first" type="text" placeholder="e.g. Rosa" autocomplete="off">
-          </div>
-          <div class="cd-field">
-            <label class="cd-label" for="cd-last">Last name</label>
-            <input id="cd-last" type="text" placeholder="e.g. Lim" autocomplete="off">
-          </div>
-        </div>
-
-        <div class="cd-grid" style="--i:2">
-          <div class="cd-fields" id="cd-f-ltfrb">
-            <div class="cd-field">
-              <label class="cd-label" for="cd-office">Office</label>
-              <input id="cd-office" type="text" placeholder="e.g. LTFRB Region X">
-            </div>
-            <div class="cd-field">
-              <label class="cd-label" for="cd-lt-position">Position</label>
-              <input id="cd-lt-position" type="text" placeholder="e.g. Enforcement Officer">
-            </div>
-          </div>
-          <div class="cd-fields" id="cd-f-cooperative" hidden>
-            <div class="cd-field">
-              <label class="cd-label" for="cd-org">Cooperative name</label>
-              <input id="cd-org" type="text" placeholder="e.g. OROTSCO">
-            </div>
-            <div class="cd-field">
-              <label class="cd-label" for="cd-co-position">Position</label>
-              <input id="cd-co-position" type="text" placeholder="e.g. General Manager">
-            </div>
-            <div class="cd-field cd-full">
-              <label class="cd-label" for="cd-address">Office address</label>
-              <input id="cd-address" type="text" placeholder="e.g. Bugo, Cagayan de Oro City">
-            </div>
-          </div>
-          <div class="cd-field">
-            <label class="cd-label" for="cd-mobile">Mobile number</label>
-            <input id="cd-mobile" type="tel" inputmode="tel" placeholder="0917 123 4567" autocomplete="off">
-            <span class="cd-note">We text the login here.</span>
-          </div>
-          <div class="cd-field">
-            <label class="cd-label" for="cd-email">Email</label>
-            <input id="cd-email" type="email" placeholder="name@ltfrb.gov.ph" autocomplete="off">
-            <span class="cd-note">We email it too.</span>
-          </div>
-        </div>
-
-        <div class="cd-field" style="--i:3">
-          <div class="cd-label-row">
-            <label class="cd-label" for="cd-pw">Password</label>
-            <div class="cd-mode" id="cd-pw-mode" data-mode="auto" role="group" aria-label="How to set the password">
-              <span class="cd-mode-thumb" aria-hidden="true"></span>
-              <button type="button" data-m="auto" aria-pressed="true" onclick="cdMode('pw', 'auto')"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Auto</button>
-              <button type="button" data-m="type" aria-pressed="false" onclick="cdMode('pw', 'type')"><i class="fa-solid fa-keyboard" aria-hidden="true"></i> Type it</button>
-            </div>
-          </div>
-          <div class="cd-pw-row">
-            <div class="cd-auto" id="cd-pw-wrap">
-              <input id="cd-pw" type="text" readonly autocomplete="new-password" autocapitalize="off" spellcheck="false">
-              <span class="cd-tag">Auto</span>
-            </div>
-            <button type="button" class="cd-btn-small" id="cd-pw-new" onclick="cdNewPw()"><i class="fa-solid fa-rotate" aria-hidden="true"></i> New</button>
-          </div>
-          <span class="cd-note" id="cd-pw-note"></span>
-        </div>
+  <div class="cd-grid" style="--i:2">
+    <div class="cd-fields" id="cd-f-ltfrb">
+      <div class="cd-field">
+        <label class="cd-label" for="cd-office">Office</label>
+        <input id="cd-office" type="text" placeholder="e.g. LTFRB Region X">
       </div>
-      <div class="cd-foot">
-        <button type="button" class="cd-cancel" onclick="cdClose()">Cancel</button>
-        <button type="button" class="cd-go" id="cd-go" onclick="cdSubmit()">
-          <span class="cd-spin" aria-hidden="true"></span>
-          <i class="fa-solid fa-paper-plane cd-go-icon" aria-hidden="true"></i>
-          <span id="cd-go-text">Create and text login</span>
-        </button>
+      <div class="cd-field">
+        <label class="cd-label" for="cd-lt-position">Position</label>
+        <input id="cd-lt-position" type="text" placeholder="e.g. Enforcement Officer">
       </div>
     </div>
-
-    <!-- success -->
-    <div class="cd-view" id="cd-ok" hidden>
-      <div class="cd-done" aria-live="polite">
-        <span class="cd-done-icon" aria-hidden="true"><i class="fa-solid fa-check"></i></span>
-        <h3 id="cd-ok-title" style="--i:0">Account created</h3>
-        <div class="cd-done-grid" style="--i:1">
-          <div class="cd-done-box"><span>Username</span><b id="cd-ok-id"></b></div>
-          <div class="cd-done-box"><span>Password</span><b id="cd-ok-pw"></b></div>
-        </div>
-        <div class="cd-sent" id="cd-ok-sent" style="--i:2"></div>
-        <p style="--i:3;margin:0;font-size:13.5px;color:var(--text-muted);">They can sign in right away and change the password anytime in Settings.</p>
-        <div class="cd-done-actions" style="--i:4">
-          <button type="button" onclick="cdAgain()" style="border:1.5px solid var(--border-color);background:var(--card-bg);color:var(--accent-ink);">Create another</button>
-          <button type="button" onclick="cdFinish()" style="border:none;background:var(--ub-ink, #1C4A3B);color:#FFFFFF;">Done</button>
-        </div>
+    <div class="cd-fields" id="cd-f-cooperative" hidden>
+      <div class="cd-field">
+        <label class="cd-label" for="cd-org">Cooperative name</label>
+        <input id="cd-org" type="text" placeholder="e.g. OROTSCO">
+      </div>
+      <div class="cd-field">
+        <label class="cd-label" for="cd-co-position">Position</label>
+        <input id="cd-co-position" type="text" placeholder="e.g. General Manager">
+      </div>
+      <div class="cd-field cd-full">
+        <label class="cd-label" for="cd-address">Office address</label>
+        <input id="cd-address" type="text" placeholder="e.g. Bugo, Cagayan de Oro City">
       </div>
     </div>
-  </aside>
-</div>
+    {{ mobile_email('name@ltfrb.gov.ph', False) }}
+  </div>
+
+  {{ password_field(3) }}
+{% endcall %}
 
 
 <script>
-/* ═══════════ Listing: pick an account type, search, remove ═══════════ */
-var UB_ROLES = ['admin', 'ltfrb', 'enforcer', 'driver', 'cooperative', 'passenger'];
-var ubRole = null;
+/* The admin creates LTFRB admins and cooperatives only. LTFRB admins add enforcers
+   (/ltfrb/enforcers) and cooperatives add their drivers (/coop/drivers). */
+var CD_TEXT = {
+  ltfrb:       { hint: 'LTFRB admins use the LTFRB portal and add the field enforcers.', email: 'name@ltfrb.gov.ph', done: 'LTFRB admin created' },
+  cooperative: { hint: 'Cooperatives manage their own fleet and add their own drivers.',  email: 'office@coop.ph',    done: 'Cooperative created' }
+};
 
-function ubPick(role, quiet) {
-  if (UB_ROLES.indexOf(role) < 0) role = 'ltfrb';
-  ubRole = role;
-  document.querySelectorAll('.ub-role').forEach(function (b) {
-    var on = b.dataset.role === role;
-    b.classList.toggle('on', on);
-    b.setAttribute('aria-pressed', on ? 'true' : 'false');
-    var row = b.parentElement;
-    if (on && row.scrollWidth > row.clientWidth) row.scrollTo({left: b.offsetLeft - 8, behavior: quiet ? 'auto' : 'smooth'});
+function cdRole(role, instant) {
+  var changed = cd.role !== role;
+  cd.role = role;
+  var seg = accEl('cd-seg');
+  seg.dataset.role = role;
+  seg.querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.r === role ? 'true' : 'false'); });
+  accEl('cd-hint').textContent = CD_TEXT[role].hint;
+  accEl('cd-email').placeholder = CD_TEXT[role].email;
+  ['ltfrb', 'cooperative'].forEach(function (r) {
+    var box = accEl('cd-f-' + r), on = r === role;
+    box.hidden = !on;
+    if (on && changed && !instant) {
+      box.querySelectorAll('.cd-field').forEach(function (f) { f.classList.remove('cd-swap'); void f.offsetWidth; f.classList.add('cd-swap'); });
+    }
   });
-  document.querySelectorAll('.ub-grid').forEach(function (g) {
-    var on = g.dataset.role === role;
-    g.hidden = !on;
-    g.classList.remove('ub-in');
-    if (on && !quiet) { void g.offsetWidth; g.classList.add('ub-in'); }
-  });
-  var grid = document.getElementById('ub-grid-' + role);
-  document.getElementById('ub-title').textContent = grid.dataset.label;
-  document.getElementById('ub-sub').textContent = grid.dataset.sub;
-  document.getElementById('ub-search').placeholder = grid.dataset.hint;
-  ubSyncCount(role);
-  ubFilter(document.getElementById('ub-search').value);
-  if (history.replaceState) history.replaceState(null, '', '#' + role);
+  if (changed && !instant) cdFetchId();
+  cdError('');
 }
 
-function ubSyncCount(role) {
-  document.getElementById('ub-title-count').textContent = document.getElementById('ub-count-' + role).textContent;
-}
-
-function ubFilter(q) {
-  q = (q || '').trim().toLowerCase();
-  var grid = document.getElementById('ub-grid-' + ubRole);
-  if (!grid) return;
-  var cards = grid.querySelectorAll('.ub-card'), shown = 0;
-  cards.forEach(function (c) {
-    var hit = !q || c.dataset.search.indexOf(q) >= 0;
-    c.style.display = hit ? '' : 'none';
-    if (hit) shown++;
-  });
-  var empty = grid.querySelector('[data-empty]');
-  empty.hidden = shown > 0;
-  empty.querySelector('[data-empty-text]').textContent = cards.length
-    ? 'No ' + grid.dataset.label.toLowerCase() + ' match "' + q + '".'
-    : 'No ' + grid.dataset.label.toLowerCase() + ' yet.';
-}
+ACC = {
+  defaultKey: 'ltfrb',
+  endpoint: '/api/create_user',
+  idRole: function () { return cd.role; },
+  emailRequired: function () { return true; },
+  onOpen: function () { cdRole(ubKey === 'cooperative' ? 'cooperative' : 'ltfrb', true); },
+  collect: function () {
+    var f = { role: cd.role };
+    if (cd.role === 'ltfrb') { f.office = accVal('cd-office'); f.position = accVal('cd-lt-position'); }
+    else { f.organization = accVal('cd-org'); f.position = accVal('cd-co-position'); f.address = accVal('cd-address'); }
+    return { fields: f };
+  },
+  doneTitle: function () { return CD_TEXT[cd.role].done; },
+  finishKey: function () { return cd.role; }
+};
 
 async function umDelete(username) {
   var result = await Swal.fire({
@@ -562,246 +205,12 @@ async function umDelete(username) {
   var res  = await fetch('/api/delete_user', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({username: username}) });
   var data = await res.json().catch(function () { return {}; });
   if (!data.success) { popAlert('Error', data.error || 'Could not remove user.', 'error'); return; }
-  var card = document.querySelector('.ub-card[data-username="' + CSS.escape(username) + '"]');
-  if (card) {
-    var role = card.dataset.role;
-    card.style.transition = 'opacity .25s ease, transform .25s ease';
-    card.style.opacity = '0'; card.style.transform = 'scale(.96)';
-    setTimeout(function () {
-      card.remove();
-      var cnt = document.getElementById('ub-count-' + role);
-      cnt.textContent = Math.max(0, parseInt(cnt.textContent || '0', 10) - 1);
-      if (role === ubRole) { ubSyncCount(role); ubFilter(document.getElementById('ub-search').value); }
-    }, 260);
-  }
+  ubRemoveCard(username);
   popAlert('Removed', username + ' has been removed.', 'success');
 }
 
 
-/* ═══════════ Create account side panel ═══════════
-   The admin creates LTFRB admins and cooperatives only. LTFRB admins add enforcers
-   (/ltfrb/enforcers) and cooperatives add their drivers (/coop/drivers).
-   ID numbers: ltfrb 2031001…, cooperative 2029001… (the server picks the next free one). */
-var cd = { role: 'ltfrb', id: '', idOwn: false, pwOwn: false, pw: '', busy: false, lastFocus: null };
-var CD_TEXT = {
-  ltfrb:       { hint: 'LTFRB admins use the LTFRB portal and add the field enforcers.', email: 'name@ltfrb.gov.ph', done: 'LTFRB admin created' },
-  cooperative: { hint: 'Cooperatives manage their own fleet and add their own drivers.',  email: 'office@coop.ph',    done: 'Cooperative created' }
-};
-var CD_INPUTS = ['cd-first', 'cd-last', 'cd-office', 'cd-lt-position', 'cd-org', 'cd-co-position', 'cd-address', 'cd-mobile', 'cd-email'];
-
-function cdEl(id) { return document.getElementById(id); }
-
-/* The page area has a transform from its fade-in, which would trap a fixed panel inside it.
-   Moving the panel to <body> lets it cover the whole screen. */
-document.body.appendChild(cdEl('cd'));
-
-function cdLockScroll(on) {
-  var page = document.querySelector('.main-content');
-  document.body.style.overflow = on ? 'hidden' : '';
-  if (page) page.style.overflowY = on ? 'hidden' : '';
-}
-function cdVal(id) { return cdEl(id).value.trim(); }
-
-/* Random first password. */
-function makePassword() {
-  var abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
-  var out = '', buf = new Uint32Array(10);
-  crypto.getRandomValues(buf);
-  for (var i = 0; i < buf.length; i++) out += abc[buf[i] % abc.length];
-  return out;
-}
-
-async function cdFetchId(role) {
-  cdEl('cd-id').value = cd.idOwn ? cdEl('cd-id').value : '…';
-  try {
-    var res = await fetch('/api/next_id?role=' + encodeURIComponent(role), {cache: 'no-store'});
-    var d = await res.json();
-    if (cd.role !== role) return;
-    cd.id = d.next_id || '';
-  } catch (e) { cd.id = ''; }
-  if (!cd.idOwn) cdEl('cd-id').value = cd.id || '';
-}
-
-/* keepModes: "Create another" keeps Auto / Type it as the admin left them */
-function cdReset(keepModes) {
-  CD_INPUTS.forEach(function (id) { cdEl(id).value = ''; });
-  cd.pw = makePassword();
-  cdMode('id', keepModes && cd.idOwn ? 'type' : 'auto', true);
-  cdMode('pw', keepModes && cd.pwOwn ? 'type' : 'auto', true);
-  cdError('');
-}
-
-function cdOpen(role) {
-  var root = cdEl('cd');
-  cd.lastFocus = document.activeElement;
-  cdShowView('cd-form', true);
-  cdReset();
-  cdRole(role === 'cooperative' ? 'cooperative' : 'ltfrb', true);
-  root.classList.add('open');
-  root.setAttribute('aria-hidden', 'false');
-  cdLockScroll(true);
-  setTimeout(function () { cdEl('cd-first').focus({preventScroll: true}); }, 380);
-}
-
-function cdClose() {
-  if (cd.busy) return;
-  var root = cdEl('cd');
-  root.classList.remove('open');
-  root.setAttribute('aria-hidden', 'true');
-  cdLockScroll(false);
-  if (cd.lastFocus && cd.lastFocus.focus) cd.lastFocus.focus({preventScroll: true});
-}
-
-document.addEventListener('keydown', function (e) {
-  if (e.key === 'Escape' && cdEl('cd').classList.contains('open')) cdClose();
-});
-/* the warning goes away once they start fixing it */
-cdEl('cd').addEventListener('input', function () { if (!cdEl('cd-error').hidden) cdError(''); });
-
-function cdRole(role, instant) {
-  var changed = cd.role !== role;
-  cd.role = role;
-  var seg = cdEl('cd-seg');
-  seg.dataset.role = role;
-  seg.querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.r === role ? 'true' : 'false'); });
-  cdEl('cd-hint').textContent = CD_TEXT[role].hint;
-  cdEl('cd-email').placeholder = CD_TEXT[role].email;
-  ['ltfrb', 'cooperative'].forEach(function (r) {
-    var box = cdEl('cd-f-' + r), on = r === role;
-    box.hidden = !on;
-    if (on && changed && !instant) {
-      box.querySelectorAll('.cd-field').forEach(function (f) { f.classList.remove('cd-swap'); void f.offsetWidth; f.classList.add('cd-swap'); });
-    }
-  });
-  if (changed || instant) cdFetchId(role);
-  cdError('');
-}
-
-/* Username and password: "auto" fills them in for the admin, "type" lets the admin type their own. */
-var CD_NOTES = {
-  id: { auto: 'We use the next free ID number. They sign in with this.',
-        type: 'Use 3 to 40 letters or numbers. No spaces. They sign in with this.' },
-  pw: { auto: 'Made for you. They can change it in Settings.',
-        type: 'At least 6 characters. They can change it in Settings.' }
-};
-function cdMode(which, mode, quiet) {
-  var own = mode === 'type';
-  var sw = cdEl('cd-' + which + '-mode'), input = cdEl('cd-' + which), wrap = cdEl('cd-' + which + '-wrap');
-  if (!quiet && sw.dataset.mode === mode) return;
-  sw.dataset.mode = mode;
-  sw.querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.m === mode ? 'true' : 'false'); });
-  wrap.classList.toggle('own', own);
-  input.readOnly = !own;
-  cdEl('cd-' + which + '-note').textContent = CD_NOTES[which][mode];
-  if (which === 'id') {
-    cd.idOwn = own;
-    input.value = own ? '' : (cd.id || '…');
-    input.placeholder = own ? 'e.g. ' + (cd.id || '2031005') : '';
-  } else {
-    cd.pwOwn = own;
-    cdEl('cd-pw-new').hidden = own;
-    input.placeholder = own ? 'Type their password' : '';
-    input.value = own ? '' : (cd.pw || (cd.pw = makePassword()));
-  }
-  if (!quiet) {
-    input.classList.remove('cd-flash'); void input.offsetWidth; input.classList.add('cd-flash');
-    if (own) input.focus();
-  }
-}
-
-function cdNewPw() {
-  cd.pw = makePassword();
-  if (!cd.pwOwn) {
-    var input = cdEl('cd-pw');
-    input.value = cd.pw;
-    input.animate && input.animate([{opacity: .2}, {opacity: 1}], {duration: 260, easing: 'ease-out'});
-  }
-}
-
-function cdError(msg) {
-  var box = cdEl('cd-error');
-  cdEl('cd-error-text').textContent = msg || '';
-  box.hidden = !msg;
-  if (msg) { box.classList.remove('shake'); void box.offsetWidth; box.classList.add('shake'); box.scrollIntoView({behavior: 'smooth', block: 'nearest'}); }
-}
-
-function cdShowView(id, instant) {
-  var views = ['cd-form', 'cd-ok'];
-  var current = views.filter(function (v) { return !cdEl(v).hidden; })[0];
-  var next = cdEl(id);
-  if (instant || !current || current === id) {
-    views.forEach(function (v) { cdEl(v).hidden = v !== id; cdEl(v).classList.remove('leaving', 'entering'); });
-    return;
-  }
-  var cur = cdEl(current);
-  cur.classList.add('leaving');
-  setTimeout(function () {
-    cur.hidden = true; cur.classList.remove('leaving');
-    next.hidden = false; next.classList.remove('entering'); void next.offsetWidth; next.classList.add('entering');
-  }, 230);
-}
-
-function cdBusy(on) {
-  cd.busy = on;
-  var go = cdEl('cd-go');
-  go.disabled = on;
-  go.classList.toggle('busy', on);
-  cdEl('cd-go-text').textContent = on ? 'Creating…' : 'Create and text login';
-}
-
-async function cdSubmit() {
-  if (cd.busy) return;
-  var id = cd.idOwn ? cdVal('cd-id') : cd.id;
-  if (cd.idOwn && !id) { cdError('Type a username, or switch it to Auto.'); return; }
-  if (cd.idOwn && !/^[A-Za-z0-9._@-]{3,40}$/.test(id)) { cdError('Username: use 3 to 40 letters, numbers, dot, dash, underscore or @. No spaces.'); return; }
-  if (!id) { cdError('The username is still loading. Please try again.'); return; }
-  var first = cdVal('cd-first'), last = cdVal('cd-last');
-  if (!first || !last) { cdError('First name and last name are both required.'); return; }
-  var pw = cd.pwOwn ? cdEl('cd-pw').value : (cd.pw || makePassword());
-  if (cd.pwOwn && !pw) { cdError('Type a password, or switch it to Auto.'); return; }
-  if (pw.length < 6) { cdError('Password: use at least 6 characters.'); return; }
-  var mobile = cdVal('cd-mobile'), email = cdVal('cd-email');
-  if (!mobile) { cdError('Mobile number is required. We text the login details to it.'); return; }
-  if (!email)  { cdError('Email is required for this account.'); return; }
-
-  var payload = { username: id, first_name: first, last_name: last, full_name: first + ' ' + last,
-                  role: cd.role, password: pw, mobile: mobile, email: email };
-  if (cd.role === 'ltfrb') {
-    payload.office = cdVal('cd-office'); payload.position = cdVal('cd-lt-position');
-  } else {
-    payload.organization = cdVal('cd-org'); payload.position = cdVal('cd-co-position'); payload.address = cdVal('cd-address');
-  }
-
-  cdError(''); cdBusy(true);
-  var data = {};
-  try {
-    var res = await fetch('/api/create_user', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload) });
-    data = await res.json();
-  } catch (e) { data = { error: 'No connection. Please try again.' }; }
-  cdBusy(false);
-  if (!data.success) { cdError(data.error || 'Could not create the account. Please try again.'); return; }
-
-  cd.created = cd.role;
-  cdEl('cd-ok-title').textContent = CD_TEXT[cd.role].done;
-  cdEl('cd-ok-id').textContent = id;
-  cdEl('cd-ok-pw').textContent = pw;
-  cdEl('cd-ok-sent').innerHTML = loginSentLines(data.notifications);
-  cdShowView('cd-ok');
-}
-
-function cdAgain() {
-  cdShowView('cd-form');
-  setTimeout(function () { cdReset(true); cdFetchId(cd.role); cdEl(cd.idOwn ? 'cd-id' : 'cd-first').focus({preventScroll: true}); }, 240);
-}
-
-function cdFinish() {
-  var role = cd.created || cd.role;
-  cdClose();
-  setTimeout(function () { location.hash = role; location.reload(); }, 320);
-}
-
-
-/* ═══════════ View account details (unchanged) ═══════════ */
+/* ═══════════ View account details ═══════════ */
 var UM_ME = {{ request.session.get('username') | tojson }};
 
 function umEsc(v) {
@@ -885,8 +294,7 @@ async function umResetPassword(username) {
   });
 }
 
-/* Start on the account type in the address (#driver), else LTFRB admins */
-ubPick((location.hash || '').replace('#', '') || 'ltfrb', true);
+ubStart();
 </script>
 
 {% endblock %}
