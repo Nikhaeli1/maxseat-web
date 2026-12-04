@@ -250,3 +250,13 @@ body.dark-mode .cd-error { background:rgba(198,242,78,.12); color:#C6F24E; }
   .cd.open .cd-stagger > *, .cd-swap, .ub-grid.ub-in .ub-card, .cd-view.entering .cd-done-icon,
   .cd-view.entering .cd-done > *, .cd-error.shake, .cd-flash { animation:none !important; }
 }
+
+/* "(optional)" next to a label, and round single-choice buttons (enforcer agency) */
+.cd-opt { font-weight:500; opacity:.8; }
+.cd-chips { display:flex; flex-wrap:wrap; gap:8px; }
+.cd-chip { position:relative; display:inline-flex; }
+.cd-chip input { position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; cursor:pointer; }
+.cd-chip span { display:inline-flex; align-items:center; height:40px; padding:0 18px; border-radius:999px; border:2px solid var(--border-color);
+                background:var(--card-bg); color:var(--text-muted); font-size:14px; font-weight:800; transition:border-color .2s, color .2s; }
+.cd-chip input:checked + span { border-color:var(--accent-ink); color:var(--accent-ink); }
+.cd-chip input:focus-visible + span { outline:3px solid var(--primary-glow); outline-offset:2px; }
