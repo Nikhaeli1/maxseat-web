@@ -35,7 +35,7 @@
         {% set puv = puvs | selectattr('username', 'equalto', uname) | first | default(None) %}
         {% call card(uname, 'all ' ~ ('puv' if puv else 'nopuv'),
                      d.get('full_name','') ~ ' ' ~ uname ~ ' ' ~ d.get('license','') ~ ' ' ~ d.get('mobile','') ~ ' ' ~ d.get('email','') ~ ' ' ~ (puv.plate if puv else ''),
-                     'driver', d.get('full_name'), d | list_name, 'ID ' ~ uname,
+                     'driver', d.get('full_name'), d | list_name, 'ID ' ~ uname ~ '  ·  ' ~ (puv.plate if puv else 'No PUV yet'),
                      'ok' if puv else 'pending', puv.plate if puv else 'No PUV yet') %}
           <dl class="ub-facts">
             {{ fact('PUV', puv.plate if puv else '', 'Not assigned yet', warn=True) }}
@@ -45,7 +45,7 @@
             {{ fact('Emergency', d.get('emergency_contact')) }}
           </dl>
           <div class="ub-actions">
-            <button type="button" class="ub-view" onclick="ceOpen(this)"
+            <button type="button" class="ub-btn" onclick="ceOpen(this)"
                     data-edit='{{ {"username": uname, "full_name": d.get("full_name", ""), "license": d.get("license", ""),
                                    "operator": d.get("operator", ""), "mobile": d.get("mobile", ""), "email": d.get("email", ""),
                                    "emergency_contact": d.get("emergency_contact", ""), "puv": (puv.id | string) if puv else ""} | tojson }}'>

@@ -44,41 +44,45 @@
 {%- endmacro %}
 
 
-{#- ───── The card grid. Put the cards inside: {% call grid() %} ... {% endcall %} ───── -#}
+{#- ───── The account list. Put the rows inside: {% call grid() %} ... {% endcall %} ───── -#}
 {% macro grid() -%}
-<div class="ub-grid" id="ub-grid">
+<ul class="ub-grid ub-list" id="ub-grid">
   {{ caller() }}
-  <div class="ub-empty" hidden>
+  <li class="ub-empty" hidden>
     <i class="fa-regular fa-user" aria-hidden="true"></i>
     <span data-empty-text></span>
-  </div>
-</div>
+  </li>
+</ul>
 {%- endmacro %}
 
 
-{#- ───── One account card. groups: the list keys it shows under, e.g. "all on". Facts and buttons go inside. ───── -#}
+{#- ───── One account row. groups: the list keys it shows under, e.g. "all on".
+    The row shows name, ID and status; clicking it opens the facts and buttons put inside. ───── -#}
 {% macro card(uname, groups, search, tint, full_name, name, idline, pill_class, pill_text) -%}
 {%- set initials = ((full_name or uname) ~ ' ').split()[:2] | map('first') | join | upper -%}
-<article class="ub-card r-{{ tint }}" data-username="{{ uname }}" data-groups="{{ groups }}" data-search="{{ search | lower }}">
-  <div class="ub-card-top">
+<li class="ub-card ub-row r-{{ tint }}" data-username="{{ uname }}" data-groups="{{ groups }}" data-search="{{ search | lower }}">
+  <button type="button" class="ub-row-head" aria-expanded="false" onclick="ubToggle(this)">
     <span class="ub-avatar" aria-hidden="true">{{ initials }}</span>
-    <div style="flex:1;min-width:0;">
-      <h3 class="ub-name">{{ name or '—' }}</h3>
+    <span class="ub-row-main">
+      <span class="ub-name">{{ name or '—' }}</span>
       <span class="ub-id">{{ idline }}</span>
-    </div>
+    </span>
     {% if pill_text %}<span class="ub-pill {{ pill_class }}">{{ pill_text }}</span>{% endif %}
+    <i class="fa-solid fa-chevron-down ub-chev" aria-hidden="true"></i>
+  </button>
+  <div class="ub-row-body" inert>
+    <div class="ub-row-inner">{{ caller() }}</div>
   </div>
-  {{ caller() }}
-</article>
+</li>
 {%- endmacro %}
 
 {#- A line in a card's facts box. Empty values show empty_text in grey (or amber with warn=True). -#}
 {% macro fact(label, value, empty_text='Not set', warn=False) -%}
-<dt>{{ label }}</dt><dd{% if not value %} class="{{ 'warn' if warn else 'none' }}"{% endif %}>{{ value or empty_text }}</dd>
+<div class="ub-fact"><dt>{{ label }}</dt><dd{% if not value %} class="{{ 'warn' if warn else 'none' }}"{% endif %}>{{ value or empty_text }}</dd></div>
 {%- endmacro %}
 
 {% macro mobile_fact(mobile, confirmed, note_unconfirmed=False) -%}
-<dt>Mobile</dt>
+<div class="ub-fact"><dt>Mobile</dt>
 {% if mobile %}
 <dd>{{ mobile }}
   {% if confirmed %}<i class="fa-solid fa-circle-check ub-check" title="Confirmed" aria-label="Confirmed"></i>
@@ -86,7 +90,7 @@
 </dd>
 {% else %}
 <dd class="none">No number</dd>
-{% endif %}
+{% endif %}</div>
 {%- endmacro %}
 
 

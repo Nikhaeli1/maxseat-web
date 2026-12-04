@@ -51,43 +51,60 @@ body.dark-mode .ub, body.dark-mode .cd { --ub-ink:#2F6F5A; }
 .ub-search i { color:var(--text-muted); }
 .ub-search input { border:none; outline:none; background:transparent; font:inherit; font-size:15px; width:100%; color:var(--text-main); }
 
-.ub-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:18px; }
+/* account list: one row per account; click a row to open its details */
+.ub-list { list-style:none; margin:0; padding:0; background:var(--card-bg); border:1px solid var(--border-color); border-radius:20px; overflow:hidden; }
 .ub-card[hidden], .ub-empty[hidden] { display:none; }
-.ub-card { background:var(--card-bg); border:1px solid var(--border-color); border-radius:20px; padding:18px; display:flex; flex-direction:column; gap:14px;
-           box-shadow:0 16px 36px -30px rgba(20,33,27,.4); transition:transform .2s var(--ub-ease), box-shadow .2s; }
-.ub-card:hover { transform:translateY(-2px); box-shadow:0 22px 40px -28px rgba(20,33,27,.45); }
-.ub-grid.ub-in .ub-card { animation:ubUp .42s var(--ub-ease) both; animation-delay:calc(var(--i, 0) * 35ms); }
-@keyframes ubUp { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:none; } }
+.ub-row { border-top:1px solid var(--border-color); transition:background .2s; }
+.ub-row.ub-first { border-top:none; }
+.ub-row.open { background:color-mix(in srgb, var(--hover-bg) 55%, var(--card-bg)); }
+.ub-grid.ub-in .ub-card { animation:ubUp .42s var(--ub-ease) both; animation-delay:calc(var(--i, 0) * 30ms); }
+@keyframes ubUp { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
 
-.ub-card-top { display:flex; align-items:center; gap:12px; }
-.ub-avatar { display:inline-flex; align-items:center; justify-content:center; flex:none; width:46px; height:46px; border-radius:50%;
-             font-size:15px; font-weight:800; color:var(--rc); background:color-mix(in srgb, var(--rc) 16%, var(--card-bg)); }
-.ub-name { margin:0; font-size:17px; font-weight:800; overflow-wrap:anywhere; }
-.ub-id { font-size:13px; color:var(--text-muted); }
+.ub-row-head { display:flex; align-items:center; gap:14px; width:100%; min-height:68px; padding:12px 18px; border:none; background:transparent;
+               font:inherit; color:var(--text-main); text-align:left; cursor:pointer; transition:background .2s; }
+.ub-row-head:hover { background:var(--hover-bg); }
+.ub-row-head:focus-visible { outline:3px solid var(--primary-glow); outline-offset:-3px; }
+.ub-avatar { display:inline-flex; align-items:center; justify-content:center; flex:none; width:44px; height:44px; border-radius:50%;
+             font-size:14px; font-weight:800; color:var(--rc); background:color-mix(in srgb, var(--rc) 16%, var(--card-bg)); }
+.ub-row-main { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:2px; }
+.ub-name { margin:0; font-size:16px; font-weight:800; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ub-id { font-size:13.5px; color:var(--text-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ub-pill { display:inline-flex; align-items:center; height:26px; padding:0 10px; border-radius:999px; font-size:12.5px; font-weight:700; white-space:nowrap; flex:none; }
 .ub-pill.ok      { background:color-mix(in srgb, #2F6F5A 14%, var(--card-bg)); color:var(--accent-ink); }
 .ub-pill.pending { background:#FBF3D6; color:#6E5200; }
 body.dark-mode .ub-pill.pending { background:rgba(198,242,78,.15); color:#C6F24E; }
 .ub-pill.self    { background:var(--hover-bg); color:var(--text-muted); }
+.ub-chev { flex:none; width:20px; text-align:center; color:var(--text-muted); font-size:14px; transition:transform .3s var(--ub-ease); }
+.ub-row.open .ub-chev { transform:rotate(180deg); }
 
-.ub-facts { margin:0; display:grid; grid-template-columns:96px minmax(0, 1fr); row-gap:8px; column-gap:10px; font-size:14px; padding:12px 14px;
-            background:var(--hover-bg); border-radius:14px; }
-.ub-facts dt { color:var(--text-muted); }
+/* the opening part slides open smoothly */
+.ub-row-body { display:grid; grid-template-rows:0fr; transition:grid-template-rows .32s var(--ub-ease); }
+.ub-row.open .ub-row-body { grid-template-rows:1fr; }
+.ub-row-inner { overflow:hidden; min-height:0; display:flex; flex-wrap:wrap; align-items:flex-end; gap:14px 16px; padding:0 18px 0 76px;
+                transition:padding .32s var(--ub-ease), opacity .25s; opacity:0; }
+.ub-row.open .ub-row-inner { padding-bottom:18px; opacity:1; }
+
+.ub-facts { flex:1 1 360px; margin:0; display:grid; grid-template-columns:repeat(auto-fill, minmax(165px, 1fr)); gap:12px 18px;
+            padding:14px 16px; background:var(--hover-bg); border-radius:14px; font-size:14px; }
+.ub-fact { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.ub-facts dt { color:var(--text-muted); font-size:12.5px; }
 .ub-facts dd { margin:0; font-weight:600; min-width:0; overflow-wrap:anywhere; display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
 .ub-facts dd.none { color:var(--text-muted); font-style:italic; font-weight:500; }
 .ub-facts dd.warn { color:var(--warn-ink); }
 .ub-facts .ub-check { color:var(--accent-ink); font-size:13px; }
 .ub-facts .ub-uncheck { color:var(--text-muted); font-size:12px; font-weight:600; font-style:normal; }
 
-.ub-actions { display:flex; gap:8px; }
-.ub-view { flex:1; height:42px; border:1.5px solid var(--border-color); border-radius:12px; background:var(--card-bg); color:var(--accent-ink);
-           font:inherit; font-size:14px; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:7px; transition:border-color .2s, background .2s; }
-.ub-view:hover { border-color:var(--accent-ink); background:var(--hover-bg); }
-.ub-del { width:42px; height:42px; border:1.5px solid var(--border-color); border-radius:12px; background:var(--card-bg); color:var(--text-muted); cursor:pointer; transition:color .2s, border-color .2s; }
-.ub-del:hover { color:#A3341F; border-color:#E8C3BA; }
-body.dark-mode .ub-del:hover { color:#F2A08E; border-color:#6B3A30; }
+.ub-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.ub-btn { display:inline-flex; align-items:center; justify-content:center; gap:7px; height:40px; padding:0 14px; border:1.5px solid var(--ub-ink); border-radius:11px;
+          background:var(--ub-ink); color:#FFFFFF; font:inherit; font-size:14px; font-weight:700; cursor:pointer; white-space:nowrap; transition:filter .2s, border-color .2s, background .2s; }
+.ub-btn:hover { filter:brightness(1.12); }
+.ub-btn.ghost { background:var(--card-bg); color:var(--accent-ink); border-color:var(--border-color); }
+.ub-btn.ghost:hover { filter:none; border-color:var(--accent-ink); }
+.ub-btn.danger { background:var(--card-bg); color:#A3341F; border-color:#F1D9D4; }
+.ub-btn.danger:hover { filter:none; border-color:#A3341F; }
+body.dark-mode .ub-btn.danger { color:#F2A08E; border-color:#6B3A30; }
 
-.ub-empty { grid-column:1 / -1; text-align:center; padding:48px 16px; color:var(--text-muted); background:var(--card-bg); border:1.5px dashed var(--border-color); border-radius:20px; font-size:15px; }
+.ub-empty { text-align:center; padding:48px 16px; color:var(--text-muted); font-size:15px; }
 .ub-empty i { display:block; font-size:28px; margin-bottom:10px; opacity:.35; }
 
 
@@ -207,11 +224,14 @@ body.dark-mode .cd-error { background:rgba(198,242,78,.12); color:#C6F24E; }
   .ub-rail-title { display:none; }
   .ub-role { width:auto; flex:none; min-height:40px; white-space:nowrap; }
   .ub-search { flex:1 1 100%; min-width:0; }
+  .ub-row-head { gap:10px; padding:12px 14px; }
+  .ub-avatar { width:38px; height:38px; font-size:13px; }
+  .ub-row-inner { padding-left:14px; padding-right:14px; }
   .cd-head, .cd-body, .cd-foot { padding-left:18px; padding-right:18px; }
   .cd-grid, .cd-done-grid { grid-template-columns:1fr; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cd, .cd-overlay, .cd-panel, .cd-view, .cd-seg-thumb, .cd-mode-thumb, .ub-card, .ub-create { transition:none !important; }
+  .cd, .cd-overlay, .cd-panel, .cd-view, .cd-seg-thumb, .cd-mode-thumb, .ub-card, .ub-create, .ub-row-body, .ub-row-inner, .ub-chev { transition:none !important; }
   .cd.open .cd-stagger > *, .cd-swap, .ub-grid.ub-in .ub-card, .cd-view.entering .cd-done-icon,
   .cd-view.entering .cd-done > *, .cd-error.shake, .cd-flash { animation:none !important; }
 }
