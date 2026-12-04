@@ -1,5 +1,5 @@
 {% extends "layout.html" %}
-{% from "_accounts.html" import assets, rail, head, grid, card, fact, mobile_fact, create_panel, error_box, login_and_name, mobile_email, password_field with context %}
+{% from "_accounts.html" import assets, top, summary, rail, grid, card, fact, mobile_fact, create_panel, error_box, login_and_name, mobile_email, password_field with context %}
 {% block content %}
 {{ assets() }}
 
@@ -13,22 +13,14 @@
 ] %}
 
 <div class="ub">
-  <div class="page-row">
-    <div>
-      <h1 class="page-title">Drivers</h1>
-      <p class="page-subtitle">Add your drivers, edit their details, and assign them to your PUVs.</p>
-    </div>
-  </div>
+  {{ top('Drivers', 'Add your drivers, edit their details, and assign them to your PUVs.', 'Add driver', 'Add') }}
 
   {% if messages %}
   <div class="flash-ok"><i class="fa-solid fa-circle-check"></i> {{ messages[0] }}</div>
   {% endif %}
 
-  <div class="ub-wrap">
-    {{ rail(RAIL, 'Drivers', 'Add driver') }}
-
-    <section class="ub-main">
-      {{ head() }}
+  {{ summary('fa-id-card', 'driver', 'drivers', 'with a PUV', 'puv') }}
+  {{ rail(RAIL, 'Drivers') }}
 
       {% call grid() %}
       {% for uname, d in drivers.items() %}
@@ -55,8 +47,6 @@
         {% endcall %}
       {% endfor %}
       {% endcall %}
-    </section>
-  </div>
 </div>
 
 

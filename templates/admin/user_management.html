@@ -1,5 +1,5 @@
 {% extends "layout.html" %}
-{% from "_accounts.html" import assets, rail, head, grid, card, fact, mobile_fact, create_panel, error_box, login_and_name, mobile_email, password_field with context %}
+{% from "_accounts.html" import assets, top, summary, rail, grid, card, fact, mobile_fact, create_panel, error_box, login_and_name, mobile_email, password_field with context %}
 {% block content %}
 {{ assets() }}
 <style>
@@ -39,22 +39,14 @@
 ] %}
 
 <div class="ub">
-  <div class="page-row">
-    <div>
-      <h1 class="page-title">Users &amp; accounts</h1>
-      <p class="page-subtitle">Pick an account type to see its accounts. You can view or remove any of them.</p>
-    </div>
-  </div>
+  {{ top('Users & accounts', 'Pick an account type to see its accounts. You can view or remove any of them.', 'Create account', 'Create') }}
 
   {% if messages %}
   <div class="flash-ok"><i class="fa-solid fa-circle-check"></i> {{ messages[0] }}</div>
   {% endif %}
 
-  <div class="ub-wrap">
-    {{ rail(RAIL, 'Account types', 'Create account') }}
-
-    <section class="ub-main">
-      {{ head() }}
+  {{ summary('fa-users', 'account', 'accounts', 'Across ' ~ RAIL|length ~ ' account types') }}
+  {{ rail(RAIL, 'Account types') }}
 
       {% call grid() %}
       {% for uname, u in users_db.items() if u.get('role') in ('admin', 'ltfrb', 'enforcer', 'driver', 'cooperative', 'passenger') %}
@@ -102,8 +94,6 @@
         {% endcall %}
       {% endfor %}
       {% endcall %}
-    </section>
-  </div>
 </div>
 
 

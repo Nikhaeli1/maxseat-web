@@ -8,39 +8,52 @@
 {%- endmacro %}
 
 
-{#- ───── The list on the left. items: [{key, label, sub, hint, empty, tint}] ───── -#}
-{% macro rail(items, title, create_label) -%}
-<nav class="ub-rail" aria-label="{{ title }}">
-  <div class="ub-rail-card">
-    <p class="ub-rail-title">{{ title }}</p>
-    {% for it in items %}
-    <button type="button" class="ub-role r-{{ it.tint }}" data-key="{{ it.key }}" data-label="{{ it.label }}" data-sub="{{ it.sub }}"
-            data-hint="{{ it.hint }}" data-empty="{{ it.empty }}" aria-pressed="false" onclick="ubPick({{ it.key|js }})">
-      <span class="ub-dot" aria-hidden="true"></span>
-      <span class="ub-role-label">{{ it.label }}</span>
-      <span class="ub-count">0</span>
-    </button>
-    {% endfor %}
+{#- ───── Page title, with the create button and the search on the right ───── -#}
+{% macro top(title, subtitle, create_label, create_short) -%}
+<div class="ub-top">
+  <div class="ub-top-text">
+    <h1 class="page-title">{{ title }}</h1>
+    <p class="page-subtitle">{{ subtitle }}</p>
   </div>
-  <button type="button" class="ub-create" onclick="cdOpen()">
-    <i class="fa-solid fa-user-plus" aria-hidden="true"></i> {{ create_label }}
-  </button>
-</nav>
+  <div class="ub-tools">
+    <button type="button" class="ub-add" onclick="cdOpen()" aria-label="{{ create_label }}">
+      <i class="fa-solid fa-plus" aria-hidden="true"></i><span class="ub-add-long">{{ create_label }}</span><span class="ub-add-short" aria-hidden="true">{{ create_short }}</span>
+    </button>
+    <label class="ub-search">
+      <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+      <input type="search" id="ub-search" aria-label="Search accounts" placeholder="Search" oninput="ubFilter(this.value)" autocomplete="off">
+    </label>
+  </div>
+</div>
 {%- endmacro %}
 
 
-{#- ───── Title, count and search above the cards ───── -#}
-{% macro head() -%}
-<div class="ub-head">
-  <div>
-    <h2 class="ub-title"><span id="ub-title"></span> <span class="ub-title-count" id="ub-title-count">0</span></h2>
-    <p class="ub-sub" id="ub-sub"></p>
-  </div>
-  <label class="ub-search">
-    <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
-    <input type="search" id="ub-search" aria-label="Search accounts" placeholder="Search" oninput="ubFilter(this.value)" autocomplete="off">
-  </label>
+{#- ───── The green summary strip: "8 field enforcers · 5 on duty right now".
+    note_key: count the accounts in that group for the small line (e.g. 'on' → "5 on duty right now"); without it the note shows as written. ───── -#}
+{% macro summary(icon, one, many, note='', note_key='') -%}
+<div class="ub-sum" id="ub-sum" data-one="{{ one }}" data-many="{{ many }}" data-note="{{ note }}" data-note-key="{{ note_key }}">
+  <span class="ub-sum-icon" aria-hidden="true"><i class="fa-solid {{ icon }}"></i></span>
+  <span class="ub-sum-text">
+    <b id="ub-sum-big"></b>
+    <span id="ub-sum-note"></span>
+  </span>
+  <span class="ub-sum-chip" id="ub-sum-chip"></span>
 </div>
+{%- endmacro %}
+
+
+{#- ───── The round filter buttons that sort the list. items: [{key, label, sub, hint, empty, tint}] ───── -#}
+{% macro rail(items, title) -%}
+<div class="ub-filters" role="group" aria-label="{{ title }}">
+  {% for it in items %}
+  <button type="button" class="ub-role r-{{ it.tint }}" data-key="{{ it.key }}" data-label="{{ it.label }}" data-sub="{{ it.sub }}"
+          data-hint="{{ it.hint }}" data-empty="{{ it.empty }}" aria-pressed="false" onclick="ubPick({{ it.key|js }})">
+    <span class="ub-role-label">{{ it.label }}</span>
+    <span class="ub-count">0</span>
+  </button>
+  {% endfor %}
+</div>
+<p class="ub-sub" id="ub-sub"></p>
 {%- endmacro %}
 
 
