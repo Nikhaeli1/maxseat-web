@@ -1,0 +1,207 @@
+{#- Shared pieces for the account pages: admin Users & accounts, LTFRB Enforcers, co-op Drivers.
+    Import with:  {% from "_accounts.html" import ... with context %}
+    Styles live in static/css/accounts.css, the script in static/js/accounts.js. -#}
+
+{% macro assets() -%}
+<link rel="stylesheet" href="{{ url_for('static', path='css/accounts.css') }}?v={{ ASSET_V }}">
+<script src="{{ url_for('static', path='js/accounts.js') }}?v={{ ASSET_V }}"></script>
+{%- endmacro %}
+
+
+{#- ───── The list on the left. items: [{key, label, sub, hint, empty, tint}] ───── -#}
+{% macro rail(items, title, create_label) -%}
+<nav class="ub-rail" aria-label="{{ title }}">
+  <div class="ub-rail-card">
+    <p class="ub-rail-title">{{ title }}</p>
+    {% for it in items %}
+    <button type="button" class="ub-role r-{{ it.tint }}" data-key="{{ it.key }}" data-label="{{ it.label }}" data-sub="{{ it.sub }}"
+            data-hint="{{ it.hint }}" data-empty="{{ it.empty }}" aria-pressed="false" onclick="ubPick({{ it.key|js }})">
+      <span class="ub-dot" aria-hidden="true"></span>
+      <span class="ub-role-label">{{ it.label }}</span>
+      <span class="ub-count">0</span>
+    </button>
+    {% endfor %}
+  </div>
+  <button type="button" class="ub-create" onclick="cdOpen()">
+    <i class="fa-solid fa-user-plus" aria-hidden="true"></i> {{ create_label }}
+  </button>
+</nav>
+{%- endmacro %}
+
+
+{#- ───── Title, count and search above the cards ───── -#}
+{% macro head() -%}
+<div class="ub-head">
+  <div>
+    <h2 class="ub-title"><span id="ub-title"></span> <span class="ub-title-count" id="ub-title-count">0</span></h2>
+    <p class="ub-sub" id="ub-sub"></p>
+  </div>
+  <label class="ub-search">
+    <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+    <input type="search" id="ub-search" aria-label="Search accounts" placeholder="Search" oninput="ubFilter(this.value)" autocomplete="off">
+  </label>
+</div>
+{%- endmacro %}
+
+
+{#- ───── The card grid. Put the cards inside: {% call grid() %} ... {% endcall %} ───── -#}
+{% macro grid() -%}
+<div class="ub-grid" id="ub-grid">
+  {{ caller() }}
+  <div class="ub-empty" hidden>
+    <i class="fa-regular fa-user" aria-hidden="true"></i>
+    <span data-empty-text></span>
+  </div>
+</div>
+{%- endmacro %}
+
+
+{#- ───── One account card. groups: the list keys it shows under, e.g. "all on". Facts and buttons go inside. ───── -#}
+{% macro card(uname, groups, search, tint, full_name, name, idline, pill_class, pill_text) -%}
+{%- set initials = ((full_name or uname) ~ ' ').split()[:2] | map('first') | join | upper -%}
+<article class="ub-card r-{{ tint }}" data-username="{{ uname }}" data-groups="{{ groups }}" data-search="{{ search | lower }}">
+  <div class="ub-card-top">
+    <span class="ub-avatar" aria-hidden="true">{{ initials }}</span>
+    <div style="flex:1;min-width:0;">
+      <h3 class="ub-name">{{ name or '—' }}</h3>
+      <span class="ub-id">{{ idline }}</span>
+    </div>
+    {% if pill_text %}<span class="ub-pill {{ pill_class }}">{{ pill_text }}</span>{% endif %}
+  </div>
+  {{ caller() }}
+</article>
+{%- endmacro %}
+
+{#- A line in a card's facts box. Empty values show empty_text in grey (or amber with warn=True). -#}
+{% macro fact(label, value, empty_text='Not set', warn=False) -%}
+<dt>{{ label }}</dt><dd{% if not value %} class="{{ 'warn' if warn else 'none' }}"{% endif %}>{{ value or empty_text }}</dd>
+{%- endmacro %}
+
+{% macro mobile_fact(mobile, confirmed, note_unconfirmed=False) -%}
+<dt>Mobile</dt>
+{% if mobile %}
+<dd>{{ mobile }}
+  {% if confirmed %}<i class="fa-solid fa-circle-check ub-check" title="Confirmed" aria-label="Confirmed"></i>
+  {% elif note_unconfirmed %}<span class="ub-uncheck">(not confirmed)</span>{% endif %}
+</dd>
+{% else %}
+<dd class="none">No number</dd>
+{% endif %}
+{%- endmacro %}
+
+
+{#- ───── The slide-in create panel. Put the form sections inside with {% call create_panel(...) %}. ───── -#}
+{% macro create_panel(title, subtitle, go_text, done_note) -%}
+<div class="cd" id="cd" aria-hidden="true">
+  <div class="cd-overlay"></div>
+  <aside class="cd-panel" role="dialog" aria-modal="true" aria-labelledby="cd-title">
+    <div class="cd-head">
+      <div style="flex:1;">
+        <h2 id="cd-title">{{ title }}</h2>
+        <p>{{ subtitle }}</p>
+      </div>
+      <button type="button" class="cd-x" onclick="cdClose()" aria-label="Close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+    </div>
+
+    <div class="cd-view" id="cd-form">
+      <div class="cd-body cd-stagger">
+        {{ caller() }}
+      </div>
+      <div class="cd-foot">
+        <button type="button" class="cd-cancel" onclick="cdClose()">Cancel</button>
+        <button type="button" class="cd-go" id="cd-go" data-idle="{{ go_text }}" onclick="cdSubmit()">
+          <span class="cd-spin" aria-hidden="true"></span>
+          <i class="fa-solid fa-paper-plane cd-go-icon" aria-hidden="true"></i>
+          <span class="cd-go-text">{{ go_text }}</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="cd-view" id="cd-ok" hidden>
+      <div class="cd-done" aria-live="polite">
+        <span class="cd-done-icon" aria-hidden="true"><i class="fa-solid fa-check"></i></span>
+        <h3 id="cd-ok-title" style="--i:0">Account created</h3>
+        <div class="cd-done-grid" style="--i:1">
+          <div class="cd-done-box"><span>Username</span><b id="cd-ok-id"></b></div>
+          <div class="cd-done-box"><span>Password</span><b id="cd-ok-pw"></b></div>
+        </div>
+        <div class="cd-sent" id="cd-ok-sent" style="--i:2"></div>
+        <p style="--i:3;margin:0;font-size:13.5px;color:var(--text-muted);">{{ done_note }}</p>
+        <div class="cd-done-actions" style="--i:4">
+          <button type="button" onclick="cdAgain()" style="border:1.5px solid var(--border-color);background:var(--card-bg);color:var(--accent-ink);">Create another</button>
+          <button type="button" onclick="cdFinish()" style="border:none;background:var(--ub-ink, #1C4A3B);color:#FFFFFF;">Done</button>
+        </div>
+      </div>
+    </div>
+  </aside>
+</div>
+{%- endmacro %}
+
+{% macro error_box(i=1, id='cd-error') -%}
+<div class="cd-error" id="{{ id }}" role="alert" hidden style="--i:{{ i }}"><i class="fa-solid fa-circle-exclamation" aria-hidden="true" style="margin-top:2px;"></i><span class="cd-error-text"></span></div>
+{%- endmacro %}
+
+{#- Username (Auto / Type it) plus first and last name -#}
+{% macro login_and_name(i, first_ph, last_ph) -%}
+<div class="cd-grid" style="--i:{{ i }}">
+  <div class="cd-field cd-full">
+    <div class="cd-label-row">
+      <label class="cd-label" for="cd-id">Username (ID number)</label>
+      <div class="cd-mode" id="cd-id-mode" data-mode="auto" role="group" aria-label="How to set the username">
+        <span class="cd-mode-thumb" aria-hidden="true"></span>
+        <button type="button" data-m="auto" aria-pressed="true" onclick="cdMode('id', 'auto')"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Auto</button>
+        <button type="button" data-m="type" aria-pressed="false" onclick="cdMode('id', 'type')"><i class="fa-solid fa-keyboard" aria-hidden="true"></i> Type it</button>
+      </div>
+    </div>
+    <div class="cd-auto" id="cd-id-wrap">
+      <input id="cd-id" type="text" readonly autocomplete="off" autocapitalize="off" spellcheck="false" value="…">
+      <span class="cd-tag">Auto</span>
+    </div>
+    <span class="cd-note" id="cd-id-note"></span>
+  </div>
+  <div class="cd-field">
+    <label class="cd-label" for="cd-first">First name</label>
+    <input id="cd-first" type="text" placeholder="{{ first_ph }}" autocomplete="off">
+  </div>
+  <div class="cd-field">
+    <label class="cd-label" for="cd-last">Last name</label>
+    <input id="cd-last" type="text" placeholder="{{ last_ph }}" autocomplete="off">
+  </div>
+</div>
+{%- endmacro %}
+
+{#- Mobile and email. Put them inside a .cd-grid. -#}
+{% macro mobile_email(email_ph, email_optional) -%}
+<div class="cd-field">
+  <label class="cd-label" for="cd-mobile">Mobile number</label>
+  <input id="cd-mobile" type="tel" inputmode="tel" placeholder="0917 123 4567" autocomplete="off">
+  <span class="cd-note">We text the login here.</span>
+</div>
+<div class="cd-field">
+  <label class="cd-label" for="cd-email">Email{% if email_optional %} (optional){% endif %}</label>
+  <input id="cd-email" type="email" placeholder="{{ email_ph }}" autocomplete="off">
+  <span class="cd-note">{{ 'If they have one, we email it too.' if email_optional else 'We email it too.' }}</span>
+</div>
+{%- endmacro %}
+
+{#- Password (Auto / Type it) -#}
+{% macro password_field(i) -%}
+<div class="cd-field" style="--i:{{ i }}">
+  <div class="cd-label-row">
+    <label class="cd-label" for="cd-pw">Password</label>
+    <div class="cd-mode" id="cd-pw-mode" data-mode="auto" role="group" aria-label="How to set the password">
+      <span class="cd-mode-thumb" aria-hidden="true"></span>
+      <button type="button" data-m="auto" aria-pressed="true" onclick="cdMode('pw', 'auto')"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Auto</button>
+      <button type="button" data-m="type" aria-pressed="false" onclick="cdMode('pw', 'type')"><i class="fa-solid fa-keyboard" aria-hidden="true"></i> Type it</button>
+    </div>
+  </div>
+  <div class="cd-pw-row">
+    <div class="cd-auto" id="cd-pw-wrap">
+      <input id="cd-pw" type="text" readonly autocomplete="new-password" autocapitalize="off" spellcheck="false">
+      <span class="cd-tag">Auto</span>
+    </div>
+    <button type="button" class="cd-btn-small" id="cd-pw-new" onclick="cdNewPw()"><i class="fa-solid fa-rotate" aria-hidden="true"></i> New</button>
+  </div>
+  <span class="cd-note" id="cd-pw-note"></span>
+</div>
+{%- endmacro %}

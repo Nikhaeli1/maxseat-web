@@ -921,8 +921,7 @@ async def user_management(request: Request):
     # whether the mobile number is confirmed, and when the account was made.
     extras = {}
     for uname, u in users.items():
-        num = ph_mobile(u.get("mobile"))
-        x = {"mobile_ok": bool(num) and num == u.get("mobile_confirmed"), "joined": ""}
+        x = {"mobile_ok": mobile_is_confirmed(u), "joined": ""}
         try:
             x["joined"] = datetime.datetime.fromisoformat(str(u.get("created_at", ""))).strftime("%b %d, %Y").replace(" 0", " ")
         except ValueError:
@@ -1305,7 +1304,8 @@ async def ltfrb_enforcers(request: Request):
     if get_role(request) != 'ltfrb': return RedirectResponse(url="/dashboard", status_code=302)
     enforcers = sorted(((k, v) for k, v in users.items() if v.get("role") == "enforcer"),
                        key=lambda kv: (list_name(kv[1]) or kv[0]).lower())
-    return TR(request, "enforcer/enforcers.html", {"role": "ltfrb", "enforcers": enforcers})
+    confirmed = {k for k, v in enforcers if mobile_is_confirmed(v)}
+    return TR(request, "enforcer/enforcers.html", {"role": "ltfrb", "enforcers": enforcers, "confirmed": confirmed})
 
 @app.post("/api/ltfrb/enforcers")
 async def ltfrb_create_enforcer(request: Request):
@@ -1364,7 +1364,9 @@ async def coop_drivers(request: Request):
                and (k in coop_driver_usernames or v.get('coop_owner') == username)}
     # Also include unassigned drivers for assignment purposes
     all_drivers = assignable_drivers(username)
-    return TR(request, "cooperative/drivers.html", {"role": "cooperative", "drivers": drivers, "all_drivers": all_drivers, "puvs": coop_puvs, "messages": get_flash(request)})
+    confirmed = {k for k, v in drivers.items() if mobile_is_confirmed(v)}
+    return TR(request, "cooperative/drivers.html", {"role": "cooperative", "drivers": drivers, "all_drivers": all_drivers,
+                                                    "puvs": coop_puvs, "confirmed": confirmed, "messages": get_flash(request)})
 
 @app.get("/coop/violations", response_class=HTMLResponse)
 async def coop_violations(request: Request):
@@ -1494,6 +1496,11 @@ def ph_mobile(value) -> str:
     elif digits.startswith("0"):
         digits = digits[1:]
     return "63" + digits if re.fullmatch(r"9\d{9}", digits) else ""
+
+def mobile_is_confirmed(user: dict) -> bool:
+    """True when the account's current mobile number is the one that was confirmed."""
+    num = ph_mobile(user.get("mobile"))
+    return bool(num) and num == user.get("mobile_confirmed")
 
 def local_mobile(msisdn: str) -> str:
     """639171234567 -> 09171234567 (how numbers are shown in the apps)."""
