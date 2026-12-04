@@ -161,6 +161,22 @@
   .cd-btn-small { height:48px; padding:0 14px; border:1.5px solid var(--border-color); border-radius:14px; background:var(--card-bg); color:var(--accent-ink);
                   font:inherit; font-size:13.5px; font-weight:700; cursor:pointer; white-space:nowrap; }
   .cd-btn-small:hover { border-color:var(--accent-ink); }
+  .cd-btn-small[hidden] { display:none; }
+
+  /* Auto / Type it switch for username and password */
+  .cd-label-row { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:7px; }
+  .cd-label-row .cd-label { margin:0; }
+  .cd-mode { position:relative; display:inline-grid; grid-template-columns:1fr 1fr; padding:3px; border-radius:11px;
+             background:var(--hover-bg); border:1px solid var(--border-color); flex:none; }
+  .cd-mode-thumb { position:absolute; top:3px; bottom:3px; left:3px; width:calc(50% - 3px); border-radius:8px; background:var(--ub-ink);
+                   box-shadow:0 6px 14px -8px rgba(28,74,59,.9); transition:transform .38s cubic-bezier(.22,1,.36,1); }
+  .cd-mode[data-mode="type"] .cd-mode-thumb { transform:translateX(100%); }
+  .cd-mode button { position:relative; z-index:1; display:inline-flex; align-items:center; justify-content:center; gap:6px; height:30px; padding:0 12px;
+                    border:none; background:transparent; font:inherit; font-size:12.5px; font-weight:800; color:var(--text-muted); cursor:pointer; white-space:nowrap; transition:color .25s; }
+  .cd-mode button[aria-pressed="true"] { color:#FFFFFF; }
+  .cd-field input { transition:border-color .2s, box-shadow .2s, background .25s, color .25s; }
+  .cd-flash { animation:cdFlash .45s ease; }
+  @keyframes cdFlash { from { box-shadow:0 0 0 6px var(--primary-glow); } to { box-shadow:0 0 0 0 transparent; } }
 
   .cd-error { display:flex; gap:9px; align-items:flex-start; padding:12px 14px; border-radius:12px; background:#FBF3D6; color:#6E5200; font-size:14px; font-weight:600; }
   body.dark-mode .cd-error { background:rgba(198,242,78,.12); color:#C6F24E; }
@@ -208,9 +224,9 @@
     .cd-grid, .cd-done-grid { grid-template-columns:1fr; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .cd, .cd-overlay, .cd-panel, .cd-view, .cd-seg-thumb, .ub-card, .ub-create { transition:none !important; }
+    .cd, .cd-overlay, .cd-panel, .cd-view, .cd-seg-thumb, .cd-mode-thumb, .ub-card, .ub-create { transition:none !important; }
     .cd.open .cd-stagger > *, .cd-swap, .ub-grid.ub-in .ub-card, .cd-view.entering .cd-done-icon,
-    .cd-view.entering .cd-done > *, .cd-error.shake { animation:none !important; }
+    .cd-view.entering .cd-done > *, .cd-error.shake, .cd-flash { animation:none !important; }
   }
 </style>
 
@@ -372,12 +388,19 @@
 
         <div class="cd-grid" style="--i:1">
           <div class="cd-field cd-full">
-            <label class="cd-label" for="cd-id">ID number (also their username)</label>
+            <div class="cd-label-row">
+              <label class="cd-label" for="cd-id">Username (ID number)</label>
+              <div class="cd-mode" id="cd-id-mode" data-mode="auto" role="group" aria-label="How to set the username">
+                <span class="cd-mode-thumb" aria-hidden="true"></span>
+                <button type="button" data-m="auto" aria-pressed="true" onclick="cdMode('id', 'auto')"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Auto</button>
+                <button type="button" data-m="type" aria-pressed="false" onclick="cdMode('id', 'type')"><i class="fa-solid fa-keyboard" aria-hidden="true"></i> Type it</button>
+              </div>
+            </div>
             <div class="cd-auto" id="cd-id-wrap">
-              <input id="cd-id" type="text" readonly autocomplete="off" value="…">
+              <input id="cd-id" type="text" readonly autocomplete="off" autocapitalize="off" spellcheck="false" value="…">
               <span class="cd-tag">Auto</span>
             </div>
-            <button type="button" class="cd-mini" id="cd-id-toggle" onclick="cdIdMode()" style="margin-top:6px;">Type my own ID</button>
+            <span class="cd-note" id="cd-id-note"></span>
           </div>
           <div class="cd-field">
             <label class="cd-label" for="cd-first">First name</label>
@@ -427,15 +450,22 @@
         </div>
 
         <div class="cd-field" style="--i:3">
-          <label class="cd-label" for="cd-pw">Password</label>
+          <div class="cd-label-row">
+            <label class="cd-label" for="cd-pw">Password</label>
+            <div class="cd-mode" id="cd-pw-mode" data-mode="auto" role="group" aria-label="How to set the password">
+              <span class="cd-mode-thumb" aria-hidden="true"></span>
+              <button type="button" data-m="auto" aria-pressed="true" onclick="cdMode('pw', 'auto')"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Auto</button>
+              <button type="button" data-m="type" aria-pressed="false" onclick="cdMode('pw', 'type')"><i class="fa-solid fa-keyboard" aria-hidden="true"></i> Type it</button>
+            </div>
+          </div>
           <div class="cd-pw-row">
             <div class="cd-auto" id="cd-pw-wrap">
-              <input id="cd-pw" type="text" readonly autocomplete="new-password">
+              <input id="cd-pw" type="text" readonly autocomplete="new-password" autocapitalize="off" spellcheck="false">
               <span class="cd-tag">Auto</span>
             </div>
             <button type="button" class="cd-btn-small" id="cd-pw-new" onclick="cdNewPw()"><i class="fa-solid fa-rotate" aria-hidden="true"></i> New</button>
           </div>
-          <span class="cd-note">Made for you. They can change it in Settings. <button type="button" class="cd-mini" id="cd-pw-toggle" onclick="cdPwMode()">Type my own</button></span>
+          <span class="cd-note" id="cd-pw-note"></span>
         </div>
       </div>
       <div class="cd-foot">
@@ -454,7 +484,7 @@
         <span class="cd-done-icon" aria-hidden="true"><i class="fa-solid fa-check"></i></span>
         <h3 id="cd-ok-title" style="--i:0">Account created</h3>
         <div class="cd-done-grid" style="--i:1">
-          <div class="cd-done-box"><span>ID / username</span><b id="cd-ok-id"></b></div>
+          <div class="cd-done-box"><span>Username</span><b id="cd-ok-id"></b></div>
           <div class="cd-done-box"><span>Password</span><b id="cd-ok-pw"></b></div>
         </div>
         <div class="cd-sent" id="cd-ok-sent" style="--i:2"></div>
@@ -592,10 +622,12 @@ async function cdFetchId(role) {
   if (!cd.idOwn) cdEl('cd-id').value = cd.id || '';
 }
 
-function cdReset() {
+/* keepModes: "Create another" keeps Auto / Type it as the admin left them */
+function cdReset(keepModes) {
   CD_INPUTS.forEach(function (id) { cdEl(id).value = ''; });
-  cd.idOwn = true; cdIdMode();
-  cd.pwOwn = true; cdPwMode();
+  cd.pw = makePassword();
+  cdMode('id', keepModes && cd.idOwn ? 'type' : 'auto', true);
+  cdMode('pw', keepModes && cd.pwOwn ? 'type' : 'auto', true);
   cdError('');
 }
 
@@ -645,15 +677,36 @@ function cdRole(role, instant) {
   cdError('');
 }
 
-function cdIdMode() {
-  cd.idOwn = !cd.idOwn;
-  var input = cdEl('cd-id');
-  input.readOnly = !cd.idOwn;
-  cdEl('cd-id-wrap').classList.toggle('own', cd.idOwn);
-  input.value = cd.idOwn ? '' : (cd.id || '…');
-  input.placeholder = cd.idOwn ? 'e.g. ' + (cd.id || '2031005') : '';
-  cdEl('cd-id-toggle').textContent = cd.idOwn ? 'Use the automatic ID' : 'Type my own ID';
-  if (cd.idOwn) input.focus();
+/* Username and password: "auto" fills them in for the admin, "type" lets the admin type their own. */
+var CD_NOTES = {
+  id: { auto: 'We use the next free ID number. They sign in with this.',
+        type: 'Use 3 to 40 letters or numbers. No spaces. They sign in with this.' },
+  pw: { auto: 'Made for you. They can change it in Settings.',
+        type: 'At least 6 characters. They can change it in Settings.' }
+};
+function cdMode(which, mode, quiet) {
+  var own = mode === 'type';
+  var sw = cdEl('cd-' + which + '-mode'), input = cdEl('cd-' + which), wrap = cdEl('cd-' + which + '-wrap');
+  if (!quiet && sw.dataset.mode === mode) return;
+  sw.dataset.mode = mode;
+  sw.querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.m === mode ? 'true' : 'false'); });
+  wrap.classList.toggle('own', own);
+  input.readOnly = !own;
+  cdEl('cd-' + which + '-note').textContent = CD_NOTES[which][mode];
+  if (which === 'id') {
+    cd.idOwn = own;
+    input.value = own ? '' : (cd.id || '…');
+    input.placeholder = own ? 'e.g. ' + (cd.id || '2031005') : '';
+  } else {
+    cd.pwOwn = own;
+    cdEl('cd-pw-new').hidden = own;
+    input.placeholder = own ? 'Type their password' : '';
+    input.value = own ? '' : (cd.pw || (cd.pw = makePassword()));
+  }
+  if (!quiet) {
+    input.classList.remove('cd-flash'); void input.offsetWidth; input.classList.add('cd-flash');
+    if (own) input.focus();
+  }
 }
 
 function cdNewPw() {
@@ -663,18 +716,6 @@ function cdNewPw() {
     input.value = cd.pw;
     input.animate && input.animate([{opacity: .2}, {opacity: 1}], {duration: 260, easing: 'ease-out'});
   }
-}
-
-function cdPwMode() {
-  cd.pwOwn = !cd.pwOwn;
-  var input = cdEl('cd-pw');
-  input.readOnly = !cd.pwOwn;
-  input.type = cd.pwOwn ? 'password' : 'text';
-  cdEl('cd-pw-wrap').classList.toggle('own', cd.pwOwn);
-  cdEl('cd-pw-new').style.display = cd.pwOwn ? 'none' : '';
-  cdEl('cd-pw-toggle').textContent = cd.pwOwn ? 'Make one for me' : 'Type my own';
-  if (cd.pwOwn) { input.value = ''; input.placeholder = 'At least 6 characters'; input.focus(); }
-  else { input.placeholder = ''; cdNewPw(); }
 }
 
 function cdError(msg) {
@@ -711,11 +752,13 @@ function cdBusy(on) {
 async function cdSubmit() {
   if (cd.busy) return;
   var id = cd.idOwn ? cdVal('cd-id') : cd.id;
-  if (cd.idOwn && !/^[A-Za-z0-9._@-]{3,40}$/.test(id)) { cdError('ID number: use 3 to 40 letters, numbers, dot, dash, underscore or @. No spaces.'); return; }
-  if (!id) { cdError('The ID number is still loading. Please try again.'); return; }
+  if (cd.idOwn && !id) { cdError('Type a username, or switch it to Auto.'); return; }
+  if (cd.idOwn && !/^[A-Za-z0-9._@-]{3,40}$/.test(id)) { cdError('Username: use 3 to 40 letters, numbers, dot, dash, underscore or @. No spaces.'); return; }
+  if (!id) { cdError('The username is still loading. Please try again.'); return; }
   var first = cdVal('cd-first'), last = cdVal('cd-last');
   if (!first || !last) { cdError('First name and last name are both required.'); return; }
   var pw = cd.pwOwn ? cdEl('cd-pw').value : (cd.pw || makePassword());
+  if (cd.pwOwn && !pw) { cdError('Type a password, or switch it to Auto.'); return; }
   if (pw.length < 6) { cdError('Password: use at least 6 characters.'); return; }
   var mobile = cdVal('cd-mobile'), email = cdVal('cd-email');
   if (!mobile) { cdError('Mobile number is required. We text the login details to it.'); return; }
@@ -741,14 +784,14 @@ async function cdSubmit() {
   cd.created = cd.role;
   cdEl('cd-ok-title').textContent = CD_TEXT[cd.role].done;
   cdEl('cd-ok-id').textContent = id;
-  cdEl('cd-ok-pw').textContent = cd.pwOwn ? 'The one you typed' : pw;
+  cdEl('cd-ok-pw').textContent = pw;
   cdEl('cd-ok-sent').innerHTML = loginSentLines(data.notifications);
   cdShowView('cd-ok');
 }
 
 function cdAgain() {
   cdShowView('cd-form');
-  setTimeout(function () { cdReset(); cdFetchId(cd.role); cdEl('cd-first').focus({preventScroll: true}); }, 240);
+  setTimeout(function () { cdReset(true); cdFetchId(cd.role); cdEl(cd.idOwn ? 'cd-id' : 'cd-first').focus({preventScroll: true}); }, 240);
 }
 
 function cdFinish() {
