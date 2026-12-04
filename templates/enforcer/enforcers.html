@@ -1,5 +1,5 @@
 {% extends "layout.html" %}
-{% from "_accounts.html" import assets, rail, head, grid, card, fact, mobile_fact, create_panel, error_box, login_and_name, mobile_email, password_field with context %}
+{% from "_accounts.html" import assets, top, summary, rail, grid, card, fact, mobile_fact, create_panel, error_box, login_and_name, mobile_email, password_field with context %}
 {% block content %}
 {{ assets() }}
 
@@ -17,18 +17,10 @@
 {% set me = request.session.get('username') %}
 
 <div class="ub">
-  <div class="page-row">
-    <div>
-      <h1 class="page-title">Enforcer accounts</h1>
-      <p class="page-subtitle">Field enforcers sign in on the MaxSeat mobile app to respond to violations and passenger reports.</p>
-    </div>
-  </div>
+  {{ top('Enforcer accounts', 'Field enforcers sign in on the MaxSeat mobile app to respond to violations and passenger reports.', 'Add enforcer', 'Add') }}
 
-  <div class="ub-wrap">
-    {{ rail(RAIL, 'Enforcers', 'Add enforcer') }}
-
-    <section class="ub-main">
-      {{ head() }}
+  {{ summary('fa-user-shield', 'field enforcer', 'field enforcers', 'on duty right now', 'on') }}
+  {{ rail(RAIL, 'Enforcers') }}
 
       {% call grid() %}
       {% for uname, e in enforcers %}
@@ -45,8 +37,6 @@
         {% endcall %}
       {% endfor %}
       {% endcall %}
-    </section>
-  </div>
 </div>
 
 

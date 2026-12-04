@@ -1,5 +1,5 @@
 /* Shared by the account pages: admin Users & accounts, LTFRB Enforcers, co-op Drivers.
-   1. The list on the left: pick a group, see its accounts as rows, search inside it. Click a row to open it.
+   1. The list: pick a group with the round filter buttons, see its accounts as rows, search inside it. Click a row to open it.
    2. The slide-in "create" panel: Auto / Type it for username and password, login texted on create.
 
    Each page sets window.ACC before calling ubStart():
@@ -32,7 +32,20 @@ function ubCounts() {
   document.querySelectorAll('.ub-role').forEach(function (b) {
     b.querySelector('.ub-count').textContent = cards.filter(function (c) { return ubIn(c, b.dataset.key); }).length;
   });
-  if (ubKey) accEl('ub-title-count').textContent = ubBtn(ubKey).querySelector('.ub-count').textContent;
+  ubSummary();
+}
+
+/* The green strip: total accounts, a short note, and the group being shown. */
+function ubSummary() {
+  var s = accEl('ub-sum');
+  if (!s) return;
+  var cards = ubCards(), n = cards.length, nk = s.dataset.noteKey;
+  accEl('ub-sum-big').textContent = n + ' ' + (n === 1 ? s.dataset.one : s.dataset.many);
+  accEl('ub-sum-note').textContent = nk
+    ? cards.filter(function (c) { return ubIn(c, nk); }).length + ' ' + s.dataset.note
+    : s.dataset.note;
+  var btn = ubKey && ubBtn(ubKey);
+  accEl('ub-sum-chip').textContent = btn ? btn.dataset.label + ' · ' + btn.querySelector('.ub-count').textContent : '';
 }
 
 function ubPick(key, quiet) {
@@ -46,10 +59,9 @@ function ubPick(key, quiet) {
     if (on && row.scrollWidth > row.clientWidth) row.scrollTo({left: b.offsetLeft - 8, behavior: quiet ? 'auto' : 'smooth'});
   });
   var btn = ubBtn(key);
-  accEl('ub-title').textContent = btn.dataset.label;
   accEl('ub-sub').textContent = btn.dataset.sub || '';
   accEl('ub-search').placeholder = btn.dataset.hint || 'Search';
-  accEl('ub-title-count').textContent = btn.querySelector('.ub-count').textContent;
+  ubSummary();
   ubFilter(accEl('ub-search').value, !quiet);
   /* switching groups opens the first account, the rest stay closed */
   var first = ubCards().filter(function (c) { return !c.hidden; })[0];

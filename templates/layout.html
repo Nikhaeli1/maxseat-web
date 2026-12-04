@@ -288,6 +288,41 @@
         html body .swal2-popup { border-radius: 24px !important; }
         html body .swal2-confirm { background: var(--grad-btn) !important; border-radius: 12px !important; }
 
+        /* ── PHONES ──────────────────────────────────────────────────────────
+           1. Title rows stack: the title gets the full width, its buttons go under it.
+           2. Tables turn into one card per row, each value with its column name beside it,
+              so nothing is cut off and nobody has to swipe sideways (labels come from the script at the bottom).
+           3. Number tiles put the icon above the number, so the words are not squeezed. */
+        @media (max-width: 720px) {
+            html body .page-row { flex-direction: column; align-items: flex-start; gap: 14px; }
+            html body .page-row > * { max-width: 100%; }
+            html body .page-row > input, html body .page-row > .search-box { width: 100% !important; align-self: stretch; }
+            html body .page-title { font-size: 26px; line-height: 1.15; }
+
+            html body .main-content table.ms-stack { display: block; overflow: visible; width: 100% !important; min-width: 0 !important; }
+            html body .main-content table.ms-stack thead { display: none; }
+            html body .main-content table.ms-stack tbody { display: block; }
+            html body .main-content table.ms-stack tr { display: block; padding: 10px 6px; border-bottom: 1px solid var(--border-color); }
+            html body .main-content table.ms-stack tbody tr:last-child { border-bottom: none; }
+            html body .main-content table.ms-stack td { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 10px;
+                padding: 7px 10px !important; border: none !important; text-align: right; white-space: normal !important; min-width: 0; }
+            html body .main-content table.ms-stack td::before { content: attr(data-label); flex: none; max-width: 45%; margin-right: auto; text-align: left;
+                font-size: 11px; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase; color: var(--text-muted); }
+            html body .main-content table.ms-stack td:not([data-label])::before,
+            html body .main-content table.ms-stack td[data-label=""]::before { content: none; }
+            html body .main-content table.ms-stack td[colspan] { display: block; text-align: center; }
+            html body .main-content table.ms-stack td > * { min-width: 0; }
+
+            html body :is(.db-stat, .stat-card, .um-stat) { flex-direction: column; align-items: flex-start; gap: 10px; padding: 16px; }
+            html body :is(.db-stat-icon, .stat-icon, .um-stat-icon) { width: 40px; height: 40px; font-size: 17px; }
+
+            html body .compliance-row { flex-wrap: wrap; row-gap: 10px; }
+            html body .compliance-row > * { min-width: 0 !important; }
+            html body .compliance-row .compliance-bar-wrap { flex: 1 1 100%; order: 3; }
+
+            html body .org-banner { flex-wrap: wrap; gap: 14px; padding: 18px; }
+        }
+
         /* ── PRINTING (Print Report etc.) ─────────────────────────────────────
            The app normally scrolls inside its main area, so a printout used to show only one
            screenful, cut off. In print: no sidebar or top bar, the whole page flows onto as many
@@ -484,6 +519,34 @@
         function popAlert(title,text,icon) { Swal.fire({titleText:title,text:text,icon:icon,confirmButtonColor:'#2F6F5A',background:'var(--card-bg)',color:'var(--text-main)'}); }
         function toggleTheme() { document.body.classList.toggle('dark-mode'); localStorage.setItem('theme',document.body.classList.contains('dark-mode')?'dark':'light'); }
         window.addEventListener('load', hideLoader);
+
+        /* Phones show tables as one card per row: give every cell its column name (used by the phone CSS).
+           Rows added later (live updates, filters) get their names too. */
+        (function () {
+            function label(table) {
+                var heads = Array.prototype.map.call(table.querySelectorAll('thead th'), function (th) { return th.textContent.replace(/\s+/g, ' ').trim(); });
+                if (!heads.length) return;
+                table.classList.add('ms-stack');
+                Array.prototype.forEach.call(table.querySelectorAll('tbody tr'), function (tr) {
+                    var col = 0;
+                    Array.prototype.forEach.call(tr.children, function (td) {
+                        var span = td.colSpan || 1;
+                        if (span === 1 && heads[col] && !td.hasAttribute('data-label')) td.setAttribute('data-label', heads[col]);
+                        col += span;
+                    });
+                });
+            }
+            function run() {
+                document.querySelectorAll('.main-content table').forEach(function (t) {
+                    label(t);
+                    if (!t._msWatch && window.MutationObserver) {
+                        t._msWatch = new MutationObserver(function () { label(t); });
+                        t._msWatch.observe(t, { childList: true, subtree: true });
+                    }
+                });
+            }
+            if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run); else run();
+        })();
     </script>
 </body>
 </html>
