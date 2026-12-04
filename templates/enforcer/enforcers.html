@@ -34,7 +34,7 @@
       {% for uname, e in enforcers %}
         {% set sh = SHIFT.get(e.get('shift_status') or 'On Duty', SHIFT['On Duty']) %}
         {% call card(uname, 'all ' ~ sh[0], e.get('full_name','') ~ ' ' ~ uname ~ ' ' ~ e.get('badge','') ~ ' ' ~ e.get('precinct','') ~ ' ' ~ e.get('mobile','') ~ ' ' ~ e.get('email',''),
-                     'enforcer', e.get('full_name'), e | list_name, 'ID ' ~ uname, sh[1], sh[2]) %}
+                     'enforcer', e.get('full_name'), e | list_name, 'ID ' ~ uname ~ ('  ·  ' ~ e.get('precinct') if e.get('precinct') else ''), sh[1], sh[2]) %}
           <dl class="ub-facts">
             {{ fact('Badge no.', e.get('badge')) }}
             {{ fact('Station', e.get('precinct')) }}

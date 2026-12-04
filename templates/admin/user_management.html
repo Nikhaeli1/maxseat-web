@@ -63,8 +63,11 @@
         {% if rkey == 'passenger' %}{% set pill = ('self', 'Self-registered') %}
         {% elif u.get('must_change_password') %}{% set pill = ('pending', 'Reset pending') %}
         {% else %}{% set pill = ('ok', 'Active') %}{% endif %}
+        {# the short line under the name: ID plus the one detail people look for first #}
+        {% set extra = {'ltfrb': u.get('office'), 'enforcer': u.get('precinct'), 'driver': x.get('puv') or 'No PUV yet',
+                        'cooperative': u.get('organization'), 'passenger': u.get('mobile')}.get(rkey) %}
         {% call card(uname, rkey, u.get('full_name','') ~ ' ' ~ uname ~ ' ' ~ u.get('mobile','') ~ ' ' ~ u.get('email','') ~ ' ' ~ u.get('organization','') ~ ' ' ~ u.get('operator',''),
-                     rkey, u.get('full_name'), u | list_name, ('@ ' if rkey == 'passenger' else 'ID ') ~ uname, pill[0], pill[1]) %}
+                     rkey, u.get('full_name'), u | list_name, ('@' if rkey == 'passenger' else 'ID ') ~ uname ~ ('  ·  ' ~ extra if extra else ''), pill[0], pill[1]) %}
           <dl class="ub-facts">
             {% if rkey == 'admin' %}
               {{ fact('Department', u.get('department')) }}
@@ -79,7 +82,7 @@
               {{ fact('PUV', x.get('puv'), 'Not assigned yet', warn=True) }}
             {% elif rkey == 'cooperative' %}
               {{ fact('Cooperative', u.get('organization')) }}
-              <dt>Fleet</dt><dd>{{ x.get('fleet', 0) }} PUV{{ '' if x.get('fleet', 0) == 1 else 's' }}</dd>
+              <div class="ub-fact"><dt>Fleet</dt><dd>{{ x.get('fleet', 0) }} PUV{{ '' if x.get('fleet', 0) == 1 else 's' }}</dd></div>
             {% endif %}
             {% if rkey != 'admin' %}{{ mobile_fact(u.get('mobile'), x.get('mobile_ok'), rkey == 'passenger') }}{% endif %}
             {{ fact('Email', u.get('email'), 'No email') }}
@@ -90,9 +93,10 @@
             {% endif %}
           </dl>
           <div class="ub-actions">
-            <button type="button" class="ub-view" onclick="umView({{ uname|js }})"><i class="fa-solid fa-eye" aria-hidden="true"></i> View details</button>
+            <button type="button" class="ub-btn" onclick="umView({{ uname|js }})"><i class="fa-solid fa-eye" aria-hidden="true"></i> View details</button>
             {% if uname != request.session.get('username') %}
-            <button type="button" class="ub-del" onclick="umDelete({{ uname|js }})" aria-label="Remove {{ uname }}" title="Remove account"><i class="fa-solid fa-trash" aria-hidden="true"></i></button>
+            <button type="button" class="ub-btn ghost" onclick="umResetPassword({{ uname|js }})"><i class="fa-solid fa-rotate" aria-hidden="true"></i> Reset password</button>
+            <button type="button" class="ub-btn danger" onclick="umDelete({{ uname|js }})"><i class="fa-solid fa-trash" aria-hidden="true"></i> Remove</button>
             {% endif %}
           </div>
         {% endcall %}

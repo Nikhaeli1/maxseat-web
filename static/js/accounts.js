@@ -1,5 +1,5 @@
 /* Shared by the account pages: admin Users & accounts, LTFRB Enforcers, co-op Drivers.
-   1. The list on the left: pick a group, see its cards, search inside it.
+   1. The list on the left: pick a group, see its accounts as rows, search inside it. Click a row to open it.
    2. The slide-in "create" panel: Auto / Type it for username and password, login texted on create.
 
    Each page sets window.ACC before calling ubStart():
@@ -51,7 +51,23 @@ function ubPick(key, quiet) {
   accEl('ub-search').placeholder = btn.dataset.hint || 'Search';
   accEl('ub-title-count').textContent = btn.querySelector('.ub-count').textContent;
   ubFilter(accEl('ub-search').value, !quiet);
+  /* switching groups opens the first account, the rest stay closed */
+  var first = ubCards().filter(function (c) { return !c.hidden; })[0];
+  ubCards().forEach(function (c) { ubSetOpen(c, c === first); });
   if (history.replaceState) history.replaceState(null, '', '#' + key);
+}
+
+/* Click a row to open its details; one row is open at a time. */
+function ubSetOpen(row, on) {
+  row.classList.toggle('open', on);
+  var head = row.querySelector('.ub-row-head'), body = row.querySelector('.ub-row-body');
+  if (head) head.setAttribute('aria-expanded', on ? 'true' : 'false');
+  if (body) body.inert = !on;
+}
+function ubToggle(head) {
+  var row = head.closest('.ub-card'), on = !row.classList.contains('open');
+  if (on) ubCards().forEach(function (c) { if (c !== row && c.classList.contains('open')) ubSetOpen(c, false); });
+  ubSetOpen(row, on);
 }
 
 function ubFilter(q, animate) {
@@ -62,6 +78,7 @@ function ubFilter(q, animate) {
     if (mine) inGroup++;
     var hit = mine && (!q || (c.dataset.search || '').indexOf(q) >= 0);
     c.hidden = !hit;
+    c.classList.toggle('ub-first', hit && shown === 0);       // no line above the first row
     if (hit) { c.style.setProperty('--i', Math.min(shown, 12)); shown++; }
   });
   var empty = grid.querySelector('.ub-empty');
@@ -72,7 +89,7 @@ function ubFilter(q, animate) {
   if (animate) { grid.classList.remove('ub-in'); void grid.offsetWidth; grid.classList.add('ub-in'); }
 }
 
-/* Fade a card out after its account is removed, then update the counts. */
+/* Fade a row out after its account is removed, then update the counts. */
 function ubRemoveCard(username) {
   var card = document.querySelector('.ub-card[data-username="' + CSS.escape(username) + '"]');
   if (!card) return;
