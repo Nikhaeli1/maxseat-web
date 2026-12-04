@@ -33,16 +33,10 @@
         #loader-overlay.active { opacity: 1; visibility: visible; }
         .spinner { width: 60px; height: 60px; border: 4px solid rgba(255,255,255,0.1); border-top-color:var(--mango); border-radius: 50%; animation: spin 1s linear infinite; }
         @keyframes spin { to { transform: rotate(360deg); } }
-        .role-badge { display: inline-flex; align-items: center; gap: 7px; padding: 5px 13px; border-radius: 30px; font-size: 12px; font-weight: 700; margin-bottom: 18px; }
-        /* Same role colors as the account pages */
-        .role-badge.admin       { background:#E3ECE7; color:#14211B; }
-        .role-badge.enforcer    { background:#E5EFF9; color:#1F4E79; }
-        .role-badge.driver      { background:#E3F1E9; color:#1F5A45; }
-        .role-badge.cooperative { background:#FBEBDB; color:#8A4B0F; }
 
         /* Role tabs: 4 radio buttons in one row, a white pill slides to the one picked */
-        .role-tabs { --i: 0; position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 5px; border-radius: 18px; background: #E8F0EC; margin-bottom: 10px; }
-        .role-pill { position: absolute; top: 5px; bottom: 5px; left: 5px; width: calc((100% - 10px) / 4); border-radius: 14px; background: #fff;
+        .role-tabs { --i: 0; position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 5px; border-radius: 18px; background: #E8F0EC; margin-bottom: 10px; }
+        .role-pill { position: absolute; top: 5px; bottom: 5px; left: 5px; width: calc((100% - 10px) / 3); border-radius: 14px; background: #fff;
                 box-shadow: 0 6px 16px -8px rgba(20,33,27,0.35); transform: translateX(calc(var(--i) * 100%)); transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1); }
         .role-tab { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 66px;
                 border-radius: 14px; cursor: pointer; font-size: 13.5px; font-weight: 600; color: #5E6F67; transition: color 0.2s ease; user-select: none; -webkit-tap-highlight-color: transparent; }
@@ -51,13 +45,22 @@
         .role-tab input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; opacity: 0; cursor: pointer; }
         .role-tab:has(input:checked) { color: #14211B; font-weight: 800; }
         .role-tab:has(input:focus-visible) { outline: 3px solid rgba(47,111,90,0.35); outline-offset: 2px; }
-        .role-tab:has(input[value="admin"]:checked) i       { color: #14211B; }
         .role-tab:has(input[value="ltfrb"]:checked) i       { color: #1F4E79; }
         .role-tab:has(input[value="cooperative"]:checked) i { color: #8A4B0F; }
         .role-tab:has(input[value="driver"]:checked) i      { color: #1F5A45; }
         .role-hint { margin: 0 0 20px 4px; font-size: 13.5px; color: #5E6F67; }
         .role-tabs.still .role-pill { transition: none; }
-        @media (prefers-reduced-motion: reduce) { .role-pill, .role-tab, .role-tab i { transition: none; } }
+
+        /* Admin signs in from a small link under the Log in button, not from a tab */
+        .admin-mode .role-pick { display: none; }
+        .role-pick { animation: pickIn 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
+        @keyframes pickIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+        .admin-switch { margin: 18px 0 0; text-align: center; font-size: 14px; color: #5E6F67; }
+        .link-btn { background: none; border: none; padding: 4px 2px; margin: 0; font: inherit; font-weight: 700; color: #2F6F5A; cursor: pointer;
+                text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1.5px; }
+        .link-btn:hover { color: #1C4A3B; }
+        .link-btn:focus-visible { outline: 3px solid rgba(47,111,90,0.35); outline-offset: 2px; border-radius: 6px; }
+        @media (prefers-reduced-motion: reduce) { .role-pill, .role-tab, .role-tab i { transition: none; } .role-pick { animation: none; } }
         @media (max-width: 380px) { .role-tab { font-size: 12.5px; min-height: 62px; } .role-tab i { font-size: 17px; } }
 
         /* ── Modern split layout: gradient story panel + sign-in card ── */
@@ -171,19 +174,21 @@
             <div class="alert"><i class="fa-solid fa-triangle-exclamation"></i> {{ m }}</div>
         {% endfor %}
 
-        <span id="role-badge" class="role-badge admin role-swap"><i class="fa-solid fa-shield-halved"></i> System Administrator</span>
-        <h2 id="role-title" class="role-swap" style="margin: 0 0 5px 0; font-weight: 800; font-size: 26px; color:#14211B;">Admin Hub</h2>
-        <p style="color:#5E6F67; font-size: 15px; margin-bottom: 28px;">Welcome back. Choose your role and sign in.</p>
+        <h2 id="role-title" class="role-swap" style="margin: 0 0 5px 0; font-weight: 800; font-size: 26px; color:#14211B;">LTFRB Portal</h2>
+        <p id="role-sub" class="role-swap" style="color:#5E6F67; font-size: 15px; margin-bottom: 28px;">Welcome back. Choose your role and sign in.</p>
 
-        <form method="POST" onsubmit="showLoader()">
-            <div class="role-tabs" id="role-tabs" role="radiogroup" aria-label="Role" aria-describedby="role-hint">
-                <span class="role-pill" aria-hidden="true"></span>
-                <label class="role-tab"><input type="radio" name="role" value="admin" aria-label="System Administrator" checked><i class="fa-solid fa-shield-halved" aria-hidden="true"></i><span aria-hidden="true">Admin</span></label>
-                <label class="role-tab"><input type="radio" name="role" value="ltfrb" aria-label="LTFRB"><i class="fa-solid fa-landmark" aria-hidden="true"></i><span aria-hidden="true">LTFRB</span></label>
-                <label class="role-tab"><input type="radio" name="role" value="cooperative" aria-label="Transport Cooperative (OROTSCO)"><i class="fa-solid fa-building" aria-hidden="true"></i><span aria-hidden="true">Co-op</span></label>
-                <label class="role-tab"><input type="radio" name="role" value="driver" aria-label="PUV Driver"><i class="fa-solid fa-id-card" aria-hidden="true"></i><span aria-hidden="true">Driver</span></label>
+        <form method="POST" id="login-form" onsubmit="showLoader()">
+            <!-- Admin has no tab: the link under Log in picks this hidden one -->
+            <input type="radio" name="role" value="admin" id="role-admin" hidden>
+            <div class="role-pick">
+                <div class="role-tabs" id="role-tabs" role="radiogroup" aria-label="Role" aria-describedby="role-hint">
+                    <span class="role-pill" aria-hidden="true"></span>
+                    <label class="role-tab"><input type="radio" name="role" value="ltfrb" aria-label="LTFRB" checked><i class="fa-solid fa-landmark" aria-hidden="true"></i><span aria-hidden="true">LTFRB</span></label>
+                    <label class="role-tab"><input type="radio" name="role" value="cooperative" aria-label="Transport Cooperative"><i class="fa-solid fa-building" aria-hidden="true"></i><span aria-hidden="true">Co-op</span></label>
+                    <label class="role-tab"><input type="radio" name="role" value="driver" aria-label="PUV Driver"><i class="fa-solid fa-id-card" aria-hidden="true"></i><span aria-hidden="true">Driver</span></label>
+                </div>
+                <p class="role-hint role-swap" id="role-hint">Authority and enforcement · Violations, enforcers and reports</p>
             </div>
-            <p class="role-hint role-swap" id="role-hint">Authority and enforcement · Accounts, devices and settings</p>
             <div class="input-group">
                 <label class="sr" for="login-user">Username or ID</label>
                 <input type="text" id="login-user" name="username" placeholder="Username / ID" required>
@@ -194,6 +199,7 @@
                 <button type="button" class="peek-btn" onclick="togglePeek('pwd','eye1')"><i id="eye1" class="fa-solid fa-eye"></i></button>
             </div>
             <button type="submit">Log in</button>
+            <p class="admin-switch"><span id="admin-q">Admin?</span> <button type="button" class="link-btn" id="admin-btn" onclick="toggleAdmin()">Sign in here</button></p>
         </form>
     </div>
     </div>
@@ -206,17 +212,17 @@
     <script src="/static/js/maxseat-map.js?v={{ ASSET_V }}"></script>
     <script>
         const roleConfig = {
-            admin:       { bg: 'bg-admin',       title: 'Admin Hub',          badge: 'admin',       label: 'System Administrator',            icon: 'fa-shield-halved',
-                           hint: 'Authority and enforcement · Accounts, devices and settings' },
-            ltfrb:       { bg: 'bg-enforcer',    title: 'LTFRB Portal',       badge: 'enforcer',    label: 'LTFRB',                           icon: 'fa-landmark',
-                           hint: 'Authority and enforcement · Violations, enforcers and reports' },
-            cooperative: { bg: 'bg-cooperative', title: 'Cooperative Portal', badge: 'cooperative', label: 'Transport Cooperative (OROTSCO)', icon: 'fa-building',
-                           hint: 'Transport operations · Your PUVs and drivers' },
-            driver:      { bg: 'bg-driver',      title: 'Driver Operations',  badge: 'driver',      label: 'PUV Driver',                      icon: 'fa-id-card',
-                           hint: 'Transport operations · Your PUV, riders and alerts' },
+            admin:       { bg: 'bg-admin',       title: 'Admin Hub',          hint: 'Authority and enforcement · Accounts, devices and settings' },
+            ltfrb:       { bg: 'bg-enforcer',    title: 'LTFRB Portal',       hint: 'Authority and enforcement · Violations, enforcers and reports' },
+            cooperative: { bg: 'bg-cooperative', title: 'Cooperative Portal', hint: 'Transport operations · Your PUVs and drivers' },
+            driver:      { bg: 'bg-driver',      title: 'Driver Operations',  hint: 'Transport operations · Your PUV, riders and alerts' },
         };
         const ROLE_KEYS = Object.keys(roleConfig);
-        const pickedRole = () => (document.querySelector('#role-tabs input:checked') || {}).value || 'admin';
+        const TAB_KEYS = ['ltfrb', 'cooperative', 'driver'];          // the tabs, in order; admin uses the link instead
+        const SUB = { tabs: 'Welcome back. Choose your role and sign in.', admin: 'Welcome back. Sign in with your admin account.' };
+        let lastTab = 'ltfrb';                                         // where "Go back" returns to
+        const pickedRole = () => (document.querySelector('#login-form input[name="role"]:checked') || {}).value || 'ltfrb';
+        const pickRole = (role) => { document.querySelector(`#login-form input[name="role"][value="${role}"]`).checked = true; };
 
         function togglePeek(inputId, iconId) {
             const input = document.getElementById(inputId);
@@ -229,44 +235,57 @@
             const role = pickedRole();
             try { localStorage.setItem('persistentRole', role); } catch (e) {}
             const cfg = roleConfig[role];
+            const isAdmin = role === 'admin';
+            if (!isAdmin) lastTab = role;
 
-            // slide the white pill under the picked tab
-            document.getElementById('role-tabs').style.setProperty('--i', ROLE_KEYS.indexOf(role));
+            // admin hides the tabs; the others slide the white pill under the picked tab
+            document.getElementById('login-form').classList.toggle('admin-mode', isAdmin);
+            document.getElementById('role-tabs').style.setProperty('--i', TAB_KEYS.indexOf(lastTab));
+            document.getElementById('admin-q').textContent = isAdmin ? 'Not an admin?' : 'Admin?';
+            document.getElementById('admin-btn').textContent = isAdmin ? 'Go back' : 'Sign in here';
 
             // swap background
             Object.keys(roleConfig).forEach(r => {
                 document.getElementById(roleConfig[r].bg).classList.toggle('active', r === role);
             });
 
-            // update title & badge with a quick fade (instant on page load)
+            // update the title and the lines under it with a quick fade (instant on page load)
             const title = document.getElementById('role-title');
-            const badge = document.getElementById('role-badge');
             const hint  = document.getElementById('role-hint');
+            const sub   = document.getElementById('role-sub');
             const apply = () => {
                 title.innerText = cfg.title;
                 hint.textContent = cfg.hint;
-                badge.className = `role-badge ${cfg.badge} role-swap`;
-                badge.innerHTML = `<i class="fa-solid ${cfg.icon}"></i> ${cfg.label}`;
-                title.classList.remove('fading'); hint.classList.remove('fading');
+                sub.textContent = isAdmin ? SUB.admin : SUB.tabs;
+                [title, hint, sub].forEach(el => el.classList.remove('fading'));
             };
             if (!updateUI.ready) { updateUI.ready = true; apply(); return; }
             clearTimeout(updateUI.timer);
-            title.classList.add('fading'); badge.classList.add('fading'); hint.classList.add('fading');
+            [title, hint, sub].forEach(el => el.classList.add('fading'));
             updateUI.timer = setTimeout(apply, 180);
         }
         document.getElementById('role-tabs').addEventListener('change', updateUI);
 
+        // "Admin? Sign in here" / "Not an admin? Go back"
+        function toggleAdmin() {
+            const toAdmin = pickedRole() !== 'admin';
+            pickRole(toAdmin ? 'admin' : lastTab);
+            updateUI();
+            if (toAdmin) document.getElementById('login-user').focus();
+            else document.querySelector(`#role-tabs input[value="${lastTab}"]`).focus();
+        }
+
         function showLoader() { document.getElementById('loader-overlay').classList.add('active'); }
 
         // Pick the last role used on this device right away (before the page finishes loading),
-        // with the pill already in place instead of sliding over from Admin.
+        // with the pill already in place instead of sliding over. An admin's device opens on the admin sign-in.
         (() => {
-            let saved = 'admin';
-            try { saved = localStorage.getItem('persistentRole') || 'admin'; } catch (e) {}
-            const valid = ROLE_KEYS.includes(saved) ? saved : 'admin';
+            let saved = 'ltfrb';
+            try { saved = localStorage.getItem('persistentRole') || 'ltfrb'; } catch (e) {}
+            const valid = ROLE_KEYS.includes(saved) ? saved : 'ltfrb';
             const tabs = document.getElementById('role-tabs');
             tabs.classList.add('still');
-            document.querySelector(`#role-tabs input[value="${valid}"]`).checked = true;
+            pickRole(valid);
             updateUI();
             requestAnimationFrame(() => requestAnimationFrame(() => tabs.classList.remove('still')));
         })();
