@@ -5,13 +5,15 @@
 
 {% set RAIL = [
   {'key': 'all',   'label': 'All enforcers', 'tint': 'enforcer', 'hint': 'Search enforcers', 'empty': 'No enforcers yet. Add your first one with Add enforcer.',
-   'sub': 'You add field enforcers here. Their login is texted to them.'},
+   'sub': 'You add field enforcers here. They get an ID and a default password, then finish setting up on the app.'},
   {'key': 'on',    'label': 'On duty',       'tint': 'green',    'hint': 'Search on duty',   'empty': 'Nobody is on duty right now.',
-   'sub': 'On duty right now. Enforcers set this in their Settings.'},
+   'sub': 'On duty right now. Enforcers set this in the Profile tab of the app.'},
   {'key': 'break', 'label': 'On break',      'tint': 'amber',    'hint': 'Search on break',  'empty': 'Nobody is on a break.',
    'sub': 'Enforcers on a break right now.'},
   {'key': 'off',   'label': 'Off duty',      'tint': 'grey',     'hint': 'Search off duty',  'empty': 'Nobody is off duty.',
    'sub': 'Enforcers who are off duty right now.'},
+  {'key': 'pending', 'label': 'Setup pending', 'tint': 'amber',  'hint': 'Search setup pending', 'empty': 'Everyone has finished setting up.',
+   'sub': 'They still have to sign in on the app and fill in their details, mobile number, email and a new password.'},
 ] %}
 {% set SHIFT = {'On Duty': ('on', 'ok', 'On duty'), 'On Break': ('break', 'pending', 'On break'), 'Off Duty': ('off', 'self', 'Off duty')} %}
 {% set me = request.session.get('username') %}
@@ -24,14 +26,17 @@
 
       {% call grid() %}
       {% for uname, e in enforcers %}
-        {% set sh = SHIFT.get(e.get('shift_status') or 'On Duty', SHIFT['On Duty']) %}
-        {% call card(uname, 'all ' ~ sh[0], e.get('full_name','') ~ ' ' ~ uname ~ ' ' ~ e.get('badge','') ~ ' ' ~ e.get('precinct','') ~ ' ' ~ e.get('mobile','') ~ ' ' ~ e.get('email',''),
-                     'enforcer', e.get('full_name'), e | list_name, 'ID ' ~ uname ~ ('  ·  ' ~ e.get('precinct') if e.get('precinct') else ''), sh[1], sh[2]) %}
+        {% set waiting = uname in pending %}
+        {% set sh = ('pending', 'pending', 'Setup pending') if waiting else SHIFT.get(e.get('shift_status') or 'On Duty', SHIFT['On Duty']) %}
+        {% set where = [e.get('agency'), e.get('precinct')] | select | join('  ·  ') %}
+        {% call card(uname, 'all ' ~ sh[0], e.get('full_name','') ~ ' ' ~ uname ~ ' ' ~ e.get('agency','') ~ ' ' ~ e.get('badge','') ~ ' ' ~ e.get('precinct','') ~ ' ' ~ e.get('mobile','') ~ ' ' ~ e.get('email',''),
+                     'enforcer', e.get('full_name') or 'New enforcer', (e | list_name) or 'New enforcer', 'ID ' ~ uname ~ ('  ·  ' ~ where if where else ''), sh[1], sh[2]) %}
           <dl class="ub-facts">
-            {{ fact('Badge no.', e.get('badge')) }}
-            {{ fact('Station', e.get('precinct')) }}
+            {{ fact('Agency', e.get('agency'), 'Not set yet') }}
+            {{ fact('Badge no.', e.get('badge'), 'Not set yet') }}
+            {{ fact('Station', e.get('precinct'), 'Not set yet') }}
             {{ mobile_fact(e.get('mobile'), uname in confirmed) }}
-            {{ fact('Email', e.get('email'), 'No email') }}
+            {{ fact('Email', e.get('email'), 'Not set yet') }}
             {{ fact('Added by', 'You' if e.get('created_by') == me else e.get('created_by'), 'System admin') }}
           </dl>
         {% endcall %}
@@ -40,21 +45,18 @@
 </div>
 
 
-{% call create_panel('Add enforcer', 'The login details are texted to their mobile number.', 'Add and text login',
-                     'They sign in on the MaxSeat mobile app as Enforcer. They can change the password in Settings.') %}
-  <p class="cd-hint" style="--i:0;margin:0;">Enforcers use the mobile app to respond to violations and passenger reports.</p>
+{% call create_panel('Add enforcer', 'Give them an ID and a default password.', 'Add enforcer',
+                     'They sign in on the MaxSeat app as Enforcer with these. The app then asks for their name, agency, mobile number, email and a new password.') %}
+  <p class="cd-hint" style="--i:0;margin:0;">They fill in their own details, mobile number and email the first time they sign in on the app. Nothing is texted.</p>
   {{ error_box(1) }}
-  {{ login_and_name(1, 'e.g. Maria', 'e.g. Santos') }}
-  <div class="cd-grid" style="--i:2">
-    <div class="cd-field">
-      <label class="cd-label" for="cd-badge">Badge no.</label>
-      <input id="cd-badge" type="text" placeholder="e.g. LTFRB-10-0231">
+  {{ login_and_name(1, 'e.g. Maria', 'e.g. Santos', True) }}
+  <div class="cd-field" style="--i:2">
+    <span class="cd-label" id="cd-agency-label">Agency <span class="cd-opt">(they can change it)</span></span>
+    <div class="cd-chips" role="radiogroup" aria-labelledby="cd-agency-label">
+      {% for a in ['LTFRB', 'RTA', 'LTO', 'PNP'] %}
+      <label class="cd-chip"><input type="radio" name="cd-agency" value="{{ a }}"{% if loop.first %} checked{% endif %}><span>{{ a }}</span></label>
+      {% endfor %}
     </div>
-    <div class="cd-field">
-      <label class="cd-label" for="cd-station">Station</label>
-      <input id="cd-station" type="text" placeholder="e.g. Region X, CDO">
-    </div>
-    {{ mobile_email('name@ltfrb.gov.ph', True) }}
   </div>
   {{ password_field(3) }}
 {% endcall %}
@@ -67,8 +69,17 @@ ACC = {
   endpoint: '/api/ltfrb/enforcers',
   idRole: function () { return 'enforcer'; },
   emailRequired: function () { return false; },
-  collect: function () { return { fields: { badge: accVal('cd-badge'), precinct: accVal('cd-station') } }; },
+  selfSetup: function () { return true; },
+  collect: function () {
+    var a = document.querySelector('input[name="cd-agency"]:checked');
+    return { fields: { agency: a ? a.value : '' } };
+  },
   doneTitle: function () { return 'Enforcer added'; },
+  doneLabels: function () { return ['Enforcer ID', 'Default password']; },
+  doneSent: function () {
+    return '<span style="color:var(--text-muted);font-size:13px;"><i class="fa-solid fa-hand-holding"></i> '
+         + 'Give these to them in person. They show as Setup pending until they finish on the app.</span><br>';
+  },
   finishKey: function () { return 'all'; }
 };
 ubStart();

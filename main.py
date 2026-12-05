@@ -983,16 +983,20 @@ async def create_account(request: Request, data: dict, role: str, created_by: st
     first_name = data.get("first_name", "").strip()
     last_name  = data.get("last_name", "").strip()
     full_name  = data.get("full_name", "").strip() or f"{first_name} {last_name}".strip()
-    if not full_name:
+    if not full_name and role != "enforcer":          # enforcers type their own name on the app
         return JSONResponse({"success": False, "error": "First name and last name are required."})
 
     # Mobile number (the login is texted here) and email (optional for drivers and enforcers)
-    if role != "admin":
+    if role == "enforcer" and not (data.get("mobile") or "").strip():
+        data["mobile"] = ""                           # they add and confirm it on the app
+    elif role != "admin":
         num = ph_mobile(data.get("mobile"))
         if not num:
             return JSONResponse({"success": False, "error": "Enter a Philippine mobile number, like 0917 123 4567. "
                                                             "We text the login details to it."})
         data["mobile"] = local_mobile(num)
+    if role == "enforcer" and not (data.get("email") or "").strip():
+        data["email"] = ""
         email = (data.get("email") or "").strip()
         if email:
             if not clean_email(email):
@@ -1032,7 +1036,10 @@ async def create_account(request: Request, data: dict, role: str, created_by: st
         record["badge"]        = data.get("badge", "")
         record["precinct"]     = data.get("precinct", "")
         record["mobile"]       = data.get("mobile", "")
+        record["agency"]       = data.get("agency") if data.get("agency") in AGENCIES else ""
         record["shift_status"] = "On Duty"
+        # The password is a default one: the app asks for a new one at first sign-in
+        record["must_change_password"] = True
 
     elif role == "driver":
         record["license"]           = data.get("license", "")
@@ -1305,7 +1312,9 @@ async def ltfrb_enforcers(request: Request):
     enforcers = sorted(((k, v) for k, v in users.items() if v.get("role") == "enforcer"),
                        key=lambda kv: (list_name(kv[1]) or kv[0]).lower())
     confirmed = {k for k, v in enforcers if mobile_is_confirmed(v)}
-    return TR(request, "enforcer/enforcers.html", {"role": "ltfrb", "enforcers": enforcers, "confirmed": confirmed})
+    pending   = {k for k, v in enforcers if any(enforcer_setup(v).values())}
+    return TR(request, "enforcer/enforcers.html", {"role": "ltfrb", "enforcers": enforcers,
+                                                   "confirmed": confirmed, "pending": pending})
 
 @app.post("/api/ltfrb/enforcers")
 async def ltfrb_create_enforcer(request: Request):
@@ -1518,8 +1527,10 @@ def mask_email(email: str) -> str:
     name, _, domain = email.partition("@")
     return (name[:2] + "•••" + "@" + domain) if domain else email
 
-def needs_confirm(user: dict) -> dict:
-    """What this account still has to confirm. Empty values mean nothing is missing."""
+def needs_confirm(user: dict, strict: bool = False) -> dict:
+    """What this account still has to confirm. Empty values mean nothing is missing.
+    strict=True also counts an enforcer's email (the app's first sign-in setup asks for it).
+    It is left out otherwise so older app versions, which only show the mobile number, keep working."""
     out = {"mobile": False, "email": False}
     if not CONFIRM_ON or not user:
         return out
@@ -1527,7 +1538,7 @@ def needs_confirm(user: dict) -> dict:
     if role in WEB_ROLES or role in ("enforcer", "passenger"):
         num = ph_mobile(user.get("mobile"))
         out["mobile"] = not num or num != user.get("mobile_confirmed")
-    if role == "passenger":
+    if role == "passenger" or (strict and role == "enforcer"):
         em = clean_email(user.get("email"))
         out["email"] = not em or em != user.get("email_confirmed")
     return out
@@ -1602,8 +1613,8 @@ async def start_confirm(request: Request, username: str, channel: str, target: s
         return {"error": "Account not found."}, 404
     if channel not in ("mobile", "email"):
         return {"error": "Choose mobile or email."}, 400
-    if channel == "email" and user.get("role") != "passenger":
-        return {"error": "Only passenger accounts confirm an email here."}, 400
+    if channel == "email" and user.get("role") not in ("passenger", "enforcer"):
+        return {"error": "Only app accounts confirm an email here."}, 400
 
     if target is not None:                       # new or corrected number / email
         if channel == "mobile":
@@ -1621,7 +1632,7 @@ async def start_confirm(request: Request, username: str, channel: str, target: s
     dest = ph_mobile(user.get("mobile")) if channel == "mobile" else clean_email(user.get("email"))
     if not dest:
         return {"error": "Add your mobile number first." if channel == "mobile" else "Add your email first."}, 400
-    if not needs_confirm(user)[channel]:
+    if not needs_confirm(user, strict=True)[channel]:
         return {"ok": True, "already": True}, 200
 
     # Limits: one send per minute, a few per hour (texts cost money)
@@ -1734,7 +1745,7 @@ def check_confirm_code(request: Request, username: str, channel: str, code) -> t
     last = _confirm_last.get(f"{username}|{channel}", {}) or {}
     rec  = _confirm_links.get(last.get("key", ""), None) if last.get("key") else None
     if not rec or rec.get("username") != username or time.time() > rec.get("expires", 0):
-        if not needs_confirm(users.get(username, {})).get(channel, True):
+        if not needs_confirm(users.get(username, {}), strict=True).get(channel, True):
             return {"ok": True, "verified": True, **confirm_status(username)}, 200   # already done by link
         return {"error": "That code has expired. Tap Resend to get a new one."}, 400
     if rec.get("tries", 0) >= CONFIRM_TRIES:
@@ -1859,6 +1870,7 @@ async def mobile_login(request: Request):
         "shift_status": user.get("shift_status", "On Duty"),
         "mobile":       user.get("mobile", ""),
         **confirm_flags(user),
+        **enforcer_profile(username, user),          # adds agency, email and needs_setup
     })
 
 @app.post("/api/mobile/logout")
@@ -1870,6 +1882,171 @@ async def mobile_logout(request: Request):
     token = auth[7:] if auth.startswith("Bearer ") else ""
     mobile_tokens.pop(token, None)
     return JSONResponse({"success": True})
+
+# ==========================================
+# FIELD ENFORCER (app): first sign-in setup, profile, shift, records
+# A new enforcer gets only an ID and a default password from the LTFRB admin. On the
+# first sign-in the app asks for their details, mobile number and email (each confirmed
+# with a code) and a new password, and only then opens Dispatch.
+# ==========================================
+AGENCIES = ("LTFRB", "RTA", "LTO", "PNP")     # partner agencies under the Joint Operating Agreement
+SHIFTS   = ("On Duty", "On Break", "Off Duty")
+ACTION_LABELS = {"warning": "Warning", "ticket": "Citation ticket", "apprehend": "Hold / flag"}
+
+def enforcer_setup(user: dict) -> dict:
+    """What a field enforcer still has to do on the app. All False means ready."""
+    if (user or {}).get("role") != "enforcer":
+        return {"details": False, "contact": False, "password": False}
+    n = needs_confirm(user, strict=True)
+    details = not ((user.get("full_name") or "").strip() and user.get("agency") in AGENCIES
+                   and (user.get("badge") or "").strip() and (user.get("precinct") or "").strip())
+    contact = n["mobile"] or n["email"] or not ph_mobile(user.get("mobile")) or not clean_email(user.get("email"))
+    return {"details": details, "contact": contact, "password": bool(user.get("must_change_password"))}
+
+def enforcer_profile(username: str, user: dict) -> dict:
+    n = needs_confirm(user, strict=True)
+    num, em = ph_mobile(user.get("mobile")), clean_email(user.get("email"))
+    return {
+        "username":     username,
+        "full_name":    user.get("full_name", ""),
+        "first_name":   user.get("first_name", ""),
+        "last_name":    user.get("last_name", ""),
+        "agency":       user.get("agency", ""),
+        "badge":        user.get("badge", ""),
+        "precinct":     user.get("precinct", ""),
+        "shift_status": user.get("shift_status", "On Duty"),
+        "mobile":       local_mobile(num) if num else "",
+        "email":        em or "",
+        "mobile_ok":    bool(num) and not n["mobile"],
+        "email_ok":     bool(em) and not n["email"],
+        "needs_setup":  enforcer_setup(user),
+    }
+
+def _enforcer_account(request: Request):
+    """(username, user) for the signed-in enforcer, or (None, error reply)."""
+    m = get_mobile_user(request)
+    if not m or m.get("username") not in users:
+        return None, JSONResponse({"success": False, "error": "Please sign in again."}, status_code=401)
+    return m["username"], users[m["username"]]
+
+async def _json_body(request: Request) -> dict:
+    try:
+        data = await request.json()
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+@app.get("/api/mobile/me")
+async def mobile_me(request: Request):
+    username, user = _enforcer_account(request)
+    if not username:
+        return user
+    return JSONResponse({"success": True, **enforcer_profile(username, user)})
+
+@app.post("/api/mobile/profile")
+async def mobile_profile(request: Request):
+    """Name, agency, badge and station. Used by setup step 1 and by Edit details."""
+    username, user = _enforcer_account(request)
+    if not username:
+        return user
+    data    = await _json_body(request)
+    first   = clean_text(data.get("first_name", ""), 60)
+    last    = clean_text(data.get("last_name", ""), 60)
+    agency  = clean_text(data.get("agency", ""), 10).upper()
+    badge   = clean_text(data.get("badge", ""), 40)
+    station = clean_text(data.get("station", data.get("precinct", "")), 80)
+    if not first or not last:
+        return JSONResponse({"success": False, "error": "Type your first name and last name."}, status_code=400)
+    if agency not in AGENCIES:
+        return JSONResponse({"success": False, "error": "Pick your agency: LTFRB, RTA, LTO or PNP."}, status_code=400)
+    if not badge:
+        return JSONResponse({"success": False, "error": "Type your badge or ID number."}, status_code=400)
+    if not station:
+        return JSONResponse({"success": False, "error": "Type your station or unit."}, status_code=400)
+    user.update({"first_name": first, "last_name": last, "full_name": f"{first} {last}",
+                 "agency": agency, "badge": badge, "precinct": station})
+    db_save_user(username, user)
+    log_audit(username, "ENFORCER_DETAILS_SAVED", request.client.host if request.client else "unknown", "blue")
+    return JSONResponse({"success": True, **enforcer_profile(username, user)})
+
+@app.post("/api/mobile/password")
+async def mobile_password(request: Request):
+    """New password. At first sign-in the default one is replaced without asking for it again."""
+    username, user = _enforcer_account(request)
+    if not username:
+        return user
+    data    = await _json_body(request)
+    new     = data.get("new_password", "")
+    current = data.get("current_password", "")
+    if not isinstance(new, str) or not isinstance(current, str) or len(new) > 200:
+        return JSONResponse({"success": False, "error": "Password is not valid."}, status_code=400)
+    first_time = bool(user.get("must_change_password"))
+    if not first_time and not verify_password(user.get("password"), current):
+        return JSONResponse({"success": False, "error": "Your current password is wrong."}, status_code=400)
+    if len(new) < 8:
+        return JSONResponse({"success": False, "error": "Use at least 8 characters."}, status_code=400)
+    if verify_password(user.get("password"), new):
+        return JSONResponse({"success": False, "error": "Pick a password different from the old one."}, status_code=400)
+    user["password"] = hash_password(new)
+    user["must_change_password"] = False
+    db_save_user(username, user)
+    log_audit(username, "PASSWORD_CHANGED (app)", request.client.host if request.client else "unknown", "blue")
+    return JSONResponse({"success": True, **enforcer_profile(username, user)})
+
+@app.post("/api/mobile/shift")
+async def mobile_shift(request: Request):
+    """On duty, on break or off duty. LTFRB sees it on the Enforcer accounts page."""
+    username, user = _enforcer_account(request)
+    if not username:
+        return user
+    status = clean_text((await _json_body(request)).get("status", ""), 20)
+    if status not in SHIFTS:
+        return JSONResponse({"success": False, "error": "Pick On Duty, On Break or Off Duty."}, status_code=400)
+    user["shift_status"] = status
+    db_save_user(username, user)
+    log_audit(username, f"SHIFT: {status}", request.client.host if request.client else "unknown", "blue")
+    return JSONResponse({"success": True, **enforcer_profile(username, user)})
+
+def _record_row(c: dict, me: str) -> dict:
+    """One citation as a violation record for the app."""
+    action = c.get("action")
+    if action not in ACTION_LABELS:                 # older records only kept the fine
+        action = {"₱0.00": "warning", "₱10,000.00": "apprehend"}.get(c.get("fine"), "ticket")
+    officer = c.get("officer", "")
+    who = users.get(officer, {})
+    return {
+        "serial":       c.get("serial", ""),
+        "plate":        c.get("plate", ""),
+        "company":      c.get("company", ""),
+        "action":       action,
+        "action_label": ACTION_LABELS[action],
+        "status":       (c.get("status") or "PENDING").upper(),
+        "date":         c.get("date", ""),
+        "at":           c.get("at", ""),
+        "notes":        c.get("notes", ""),
+        "officer":      officer,
+        "officer_name": who.get("full_name") or officer,
+        "agency":       c.get("agency") or who.get("agency", ""),
+        "mine":         officer == me,
+        "violations":   c.get("violations") or [],
+        "passengers":   c.get("passengers"),
+        "capacity":     c.get("capacity"),
+        "temp":         c.get("temp"),
+        "loc_name":     c.get("loc_name", ""),
+        "fine":         c.get("fine", ""),
+    }
+
+@app.get("/api/mobile/records")
+async def mobile_records(request: Request):
+    """View Violation Records (everyone's) and View Enforcement Actions (your own)."""
+    username, user = _enforcer_account(request)
+    if not username:
+        return user
+    rows = [_record_row(c, username) for c in reversed(citations_db)]
+    mine = [r for r in rows if r["mine"]]
+    counts = {k: sum(1 for r in mine if r["action"] == k) for k in ACTION_LABELS}
+    return JSONResponse({"success": True, "violations": rows[:300], "mine": mine[:300],
+                         "counts": counts, "total": len(rows)})
 
 @app.get("/api/mobile/dispatch")
 async def mobile_dispatch(request: Request):
@@ -1929,16 +2106,25 @@ async def mobile_intercept(request: Request):
         return JSONResponse({"success": False, "error": "Plate and action are required."})
     serial = f"CT-{len(citations_db)+1:04d}-M"
     fine_map = {"ticket": "₱5,000.00", "apprehend": "₱10,000.00", "warning": "₱0.00"}
+    puv = next((p for p in puv_database if p["plate"] == plate), None) or {}
     citation = {
         "serial":  serial,
         "plate":   plate,
-        "company": next((p["company"] for p in puv_database if p["plate"] == plate), "Unknown"),
+        "company": puv.get("company", "Unknown"),
         "officer": mobile_user["username"],
+        "agency":  mobile_user.get("agency", ""),
         "fine":    fine_map.get(action, "₱0.00"),
         "status":  "PENDING" if action in ("ticket", "apprehend") else "RESOLVED",
         "date":    datetime.date.today().isoformat(),
+        "at":      ph_now_iso(),
         "notes":   notes,
         "source":  "mobile",
+        "action":  action,
+        # What the PUV looked like when the enforcer acted (for Violation Records)
+        "passengers": puv.get("passengers"), "capacity": puv.get("capacity"),
+        "temp":       puv.get("temp"),       "loc_name": puv.get("loc_name", ""),
+        "violations": [v for v, hit in (("OVERLOAD", (puv.get("passengers") or 0) > (puv.get("capacity") or 0) > 0),
+                                        ("THERMAL",  (puv.get("temp") or 0) >= 37.5)) if hit],
     }
     citations_db.append(citation)
     db_append_citation(citation)

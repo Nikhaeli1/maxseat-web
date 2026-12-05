@@ -277,11 +277,14 @@ async function cdSubmit() {
   var id = cd.idOwn ? accVal('cd-id') : '';
   if (cd.idOwn && !id) { cdError('Type a username, or switch it to Auto.'); return; }
   if (cd.idOwn && !/^[A-Za-z0-9._@-]{3,40}$/.test(id)) { cdError('Username: use 3 to 40 letters, numbers, dot, dash, underscore or @. No spaces.'); return; }
+  /* ACC.selfSetup: the person types their own name, number and email later (enforcers, on the app) */
+  var selfSetup = !!(ACC.selfSetup && ACC.selfSetup());
   var first = accVal('cd-first'), last = accVal('cd-last');
-  if (!first || !last) { cdError('First name and last name are both required.'); return; }
+  if (!selfSetup && (!first || !last)) { cdError('First name and last name are both required.'); return; }
+  if (selfSetup && !first !== !last) { cdError('Type both the first and last name, or leave both empty.'); return; }
   var mobile = accVal('cd-mobile'), email = accVal('cd-email');
-  if (!mobile) { cdError('Mobile number is required. We text the login details to it.'); return; }
-  if (!email && ACC.emailRequired && ACC.emailRequired()) { cdError('Email is required for this account.'); return; }
+  if (!mobile && !selfSetup) { cdError('Mobile number is required. We text the login details to it.'); return; }
+  if (!email && !selfSetup && ACC.emailRequired && ACC.emailRequired()) { cdError('Email is required for this account.'); return; }
   var pw = cd.pwOwn ? accEl('cd-pw').value : (cd.pw || makePassword());
   if (cd.pwOwn && !pw) { cdError('Type a password, or switch it to Auto.'); return; }
   if (pw.length < 6) { cdError('Password: use at least 6 characters.'); return; }
@@ -289,7 +292,7 @@ async function cdSubmit() {
   if (extra.error) { cdError(extra.error); return; }
 
   /* An empty username means "give them the next free ID number" (the server picks it). */
-  var payload = { username: id, first_name: first, last_name: last, full_name: first + ' ' + last,
+  var payload = { username: id, first_name: first, last_name: last, full_name: (first + ' ' + last).trim(),
                   password: pw, mobile: mobile, email: email };
   Object.keys(extra.fields || {}).forEach(function (k) { payload[k] = extra.fields[k]; });
 
@@ -307,7 +310,9 @@ async function cdSubmit() {
   accEl('cd-ok-title').textContent = ACC.doneTitle();
   accEl('cd-ok-id').textContent = data.username || id;
   accEl('cd-ok-pw').textContent = pw;
-  accEl('cd-ok-sent').innerHTML = loginSentLines(data.notifications) + (ACC.doneExtra ? ACC.doneExtra(data) : '');
+  accEl('cd-ok-sent').innerHTML = ACC.doneSent ? ACC.doneSent(data, pw)
+    : loginSentLines(data.notifications) + (ACC.doneExtra ? ACC.doneExtra(data) : '');
+  if (ACC.doneLabels) { var dl = ACC.doneLabels(); accEl('cd-ok-id-label').textContent = dl[0]; accEl('cd-ok-pw-label').textContent = dl[1]; }
   cdShowView('cd-ok');
 }
 

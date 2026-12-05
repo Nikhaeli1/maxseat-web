@@ -139,8 +139,8 @@
         <span class="cd-done-icon" aria-hidden="true"><i class="fa-solid fa-check"></i></span>
         <h3 id="cd-ok-title" style="--i:0">Account created</h3>
         <div class="cd-done-grid" style="--i:1">
-          <div class="cd-done-box"><span>Username</span><b id="cd-ok-id"></b></div>
-          <div class="cd-done-box"><span>Password</span><b id="cd-ok-pw"></b></div>
+          <div class="cd-done-box"><span id="cd-ok-id-label">Username</span><b id="cd-ok-id"></b></div>
+          <div class="cd-done-box"><span id="cd-ok-pw-label">Password</span><b id="cd-ok-pw"></b></div>
         </div>
         <div class="cd-sent" id="cd-ok-sent" style="--i:2"></div>
         <p style="--i:3;margin:0;font-size:13.5px;color:var(--text-muted);">{{ done_note }}</p>
@@ -159,7 +159,7 @@
 {%- endmacro %}
 
 {#- Username (Auto / Type it) plus first and last name -#}
-{% macro login_and_name(i, first_ph, last_ph) -%}
+{% macro login_and_name(i, first_ph, last_ph, names_optional=False) -%}
 <div class="cd-grid" style="--i:{{ i }}">
   <div class="cd-field cd-full">
     <div class="cd-label-row">
@@ -177,11 +177,11 @@
     <span class="cd-note" id="cd-id-note"></span>
   </div>
   <div class="cd-field">
-    <label class="cd-label" for="cd-first">First name</label>
+    <label class="cd-label" for="cd-first">First name{% if names_optional %} <span class="cd-opt">(optional)</span>{% endif %}</label>
     <input id="cd-first" type="text" placeholder="{{ first_ph }}" autocomplete="off">
   </div>
   <div class="cd-field">
-    <label class="cd-label" for="cd-last">Last name</label>
+    <label class="cd-label" for="cd-last">Last name{% if names_optional %} <span class="cd-opt">(optional)</span>{% endif %}</label>
     <input id="cd-last" type="text" placeholder="{{ last_ph }}" autocomplete="off">
   </div>
 </div>
