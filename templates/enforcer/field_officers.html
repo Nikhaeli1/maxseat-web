@@ -1,0 +1,173 @@
+{% extends "layout.html" %}
+{% block content %}
+{% from "_easy.html" import easy_styles, steps with context %}
+{{ easy_styles() }}
+<style>
+  .fo-layout { display:grid; grid-template-columns:minmax(0, 1.35fr) minmax(320px, 1fr); gap:18px; align-items:start; }
+  @media (max-width: 1100px) { .fo-layout { grid-template-columns:1fr; } }
+  .fo-map { height:540px; border-radius:var(--radius-lg); border:1px solid var(--border-color); z-index:1; }
+  .fo-legend { display:flex; flex-wrap:wrap; gap:14px; font-size:13px; color:var(--text-muted); margin-top:10px; }
+  .fo-legend span { display:inline-flex; align-items:center; gap:6px; }
+  .fo-dot { width:12px; height:12px; border-radius:50%; display:inline-block; border:2px solid #FFFFFF; box-shadow:0 0 0 1px rgba(0,0,0,.15); }
+  .fo-list { display:flex; flex-direction:column; gap:12px; }
+  .fo-card { background:var(--card-bg); border:1px solid var(--border-color); border-radius:var(--radius-lg); padding:16px 18px; display:flex; flex-direction:column; gap:10px; }
+  .fo-card.live { border-left:4px solid var(--accent-ink); }
+  .fo-top { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; }
+  .fo-name { font-size:16.5px; font-weight:800; }
+  .fo-sub { font-size:13px; color:var(--text-muted); margin-top:2px; }
+  .fo-where { font-size:14px; display:flex; align-items:center; gap:8px; }
+  .fo-where i { width:16px; color:var(--accent-ink); }
+  .fo-where.off i { color:var(--text-muted); }
+  .fo-orders { display:flex; flex-direction:column; gap:6px; }
+  .fo-order { font-size:13px; background:var(--hover-bg); border:1px solid var(--border-color); border-radius:10px; padding:7px 10px; }
+  .fo-order b { font-weight:700; }
+  .fo-actions .btn-ghost { padding:6px 10px; font-size:13px; }
+  .fo-h { font-size:16px; font-weight:800; margin:0 0 12px; display:flex; align-items:center; gap:8px; }
+  .fo-n { font-size:11.5px; font-weight:700; color:var(--text-muted); background:var(--hover-bg); border:1px solid var(--border-color); border-radius:999px; padding:2px 9px; }
+  .fo-pin { width:34px; height:34px; border-radius:50%; background:#1F5C49; color:#FFFFFF; display:flex; align-items:center; justify-content:center; font-size:15px; border:3px solid #FFFFFF; box-shadow:0 2px 8px rgba(0,0,0,.35); }
+  .fo-pin.stale { background:#8A948F; }
+  .fo-any { font-size:13.5px; }
+</style>
+
+<div class="page-row">
+  <div>
+    <h1 class="page-title">Field officers</h1>
+    <p class="page-subtitle">Where each field officer is, whether they are on duty, and the orders they have.</p>
+  </div>
+</div>
+
+{{ steps([('Officers share from the app', 'While On Duty, the MaxSeat app sends their location about every 30 seconds.'),
+          ('Find an officer', 'Press Show on map next to a name. Vehicles that need an officer show on the map too.'),
+          ('Send the closest one', 'Use Dispatch orders or Passenger reports to send them.')]) }}
+
+<div class="fo-layout">
+  <div>
+    <div id="map" class="fo-map"></div>
+    <div class="fo-legend">
+      <span><span class="fo-dot" style="background:#1F5C49;"></span> Officer, live</span>
+      <span><span class="fo-dot" style="background:#8A948F;"></span> Officer, last seen</span>
+      <span><span class="fo-dot" style="background:#C6F24E;"></span> Vehicle that needs an officer</span>
+    </div>
+  </div>
+  <div>
+    <h2 class="fo-h"><i class="fa-solid fa-user-shield" aria-hidden="true"></i> Officers <span class="fo-n" id="fo-count">{{ officers|length }}</span></h2>
+    <div id="fo-any"></div>
+    <div class="fo-list" id="fo-list" aria-live="polite"></div>
+  </div>
+</div>
+
+<script id="fo-data" type="application/json">{{ {"officers": officers, "any_orders": any_orders} | tojson }}</script>
+<script id="fo-needing" type="application/json">{{ needing | tojson }}</script>
+<script src="{{ url_for('static', path='vendor/leaflet/leaflet.js') }}"></script>
+<script src="{{ url_for('static', path='js/maxseat-map.js') }}?v={{ ASSET_V }}"></script>
+<script>
+(function () {
+  var data    = JSON.parse(document.getElementById('fo-data').textContent);
+  var needing = JSON.parse(document.getElementById('fo-needing').textContent);
+  var map = MaxSeatMap.create('map', { fitAll: function () { return allPoints(); } });
+  var markers = {};
+
+  function e(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+  function hasLoc(o) { return o.lat != null && o.lng != null; }
+  function shiftBadge(s) {
+    var cls = s === 'On Duty' ? 'badge-green' : (s === 'On Break' ? 'badge-yellow' : 'badge-blue');
+    return '<span class="badge ' + cls + '">' + e(s) + '</span>';
+  }
+  function whereLine(o) {
+    if (o.shift === 'Off Duty') return '<div class="fo-where off"><i class="fa-solid fa-location-pin-lock" aria-hidden="true"></i>Off duty, location not shared</div>';
+    if (!hasLoc(o)) return '<div class="fo-where off"><i class="fa-solid fa-location-crosshairs" aria-hidden="true"></i>No location yet. They need the MaxSeat app open and On Duty.</div>';
+    if (o.live) return '<div class="fo-where"><i class="fa-solid fa-signal" aria-hidden="true"></i><span><b>Live</b> · updated ' + e(o.seen) + (o.acc ? ' · within ' + e(o.acc) + ' m' : '') + '</span></div>';
+    return '<div class="fo-where off"><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i>Last seen ' + e(o.seen) + ' (' + e(o.seen_at) + ')</div>';
+  }
+  function ordersHtml(list) {
+    if (!list || !list.length) return '';
+    return '<div class="fo-orders">' + list.map(function (r) {
+      return '<div class="fo-order"><i class="fa-solid ' + (r.kind === 'report' ? 'fa-bullhorn' : 'fa-location-crosshairs') + '" aria-hidden="true" style="color:var(--accent-ink);margin-right:6px;"></i><b>' + e(r.label) + '</b> · sent ' + e(r.at) + (r.note ? '<div style="color:var(--text-muted);margin-top:2px;">“' + e(r.note) + '”</div>' : '') + '</div>';
+    }).join('') + '</div>';
+  }
+  function popup(o) {
+    return '<div style="min-width:170px;"><b>' + e(o.name) + '</b><br>' + e(o.agency || 'Field officer') + (o.badge ? ' · ' + e(o.badge) : '') +
+           '<br>' + e(o.shift) + ' · ' + (o.live ? 'live, ' + e(o.seen) : 'last seen ' + e(o.seen)) +
+           (o.orders && o.orders.length ? '<br>' + o.orders.length + ' order' + (o.orders.length > 1 ? 's' : '') : '') + '</div>';
+  }
+  function pinIcon(o) {
+    return L.divIcon({ className: '', iconSize: [34, 34], iconAnchor: [17, 17],
+                       html: '<div class="fo-pin' + (o.live ? '' : ' stale') + '"><i class="fa-solid fa-user-shield"></i></div>' });
+  }
+  function allPoints() {
+    var pts = data.officers.filter(hasLoc).map(function (o) { return { lat: o.lat, lng: o.lng, has_gps: true }; });
+    return pts.concat(needing.filter(function (p) { return p.has_gps; }));
+  }
+
+  function drawVehicles() {
+    if (!map) return;
+    needing.forEach(function (p) {
+      if (!p.has_gps) return;
+      var why = [];
+      if (p.is_violator) why.push('Overloaded ' + p.passengers + '/' + p.limit);
+      if (p.is_overheating) why.push('Very warm ' + p.temp + '°C');
+      L.circleMarker([p.lat, p.lng], { radius: 10, color: '#1F2A24', weight: 2, fillColor: '#C6F24E', fillOpacity: 0.95 })
+       .addTo(map).bindPopup('<b>' + e(p.plate) + '</b><br>' + e(why.join(' · ')) + '<br>' + (p.sent ? 'Officer already sent' : 'No order yet'));
+    });
+  }
+
+  function drawOfficers() {
+    if (!map) return;
+    var seen = {};
+    data.officers.forEach(function (o) {
+      if (!hasLoc(o)) return;
+      seen[o.username] = true;
+      var m = markers[o.username];
+      if (m) { m.setLatLng([o.lat, o.lng]); m.setIcon(pinIcon(o)); m.setPopupContent(popup(o)); }
+      else { markers[o.username] = L.marker([o.lat, o.lng], { icon: pinIcon(o), title: o.name, zIndexOffset: 500 }).addTo(map).bindPopup(popup(o)); }
+    });
+    Object.keys(markers).forEach(function (k) { if (!seen[k]) { map.removeLayer(markers[k]); delete markers[k]; } });
+  }
+
+  function renderList() {
+    document.getElementById('fo-count').textContent = data.officers.length;
+    document.getElementById('fo-any').innerHTML = data.any_orders && data.any_orders.length
+      ? '<div class="fo-card" style="margin-bottom:12px;"><div class="fo-any"><b>Sent to any field officer on duty</b></div>' + ordersHtml(data.any_orders) + '</div>' : '';
+    var el = document.getElementById('fo-list');
+    if (!data.officers.length) {
+      el.innerHTML = '<div class="card"><div class="empty-state" style="padding:22px 10px;"><i class="fa-solid fa-user-shield"></i><p>No field officer accounts yet. The system admin adds them on Users &amp; accounts.</p></div></div>';
+      return;
+    }
+    el.innerHTML = data.officers.map(function (o) {
+      return '<div class="fo-card' + (o.live ? ' live' : '') + '">' +
+        '<div class="fo-top"><div><div class="fo-name">' + e(o.name) + '</div><div class="fo-sub">' +
+          e([o.agency, o.badge ? 'Badge ' + o.badge : '', o.station].filter(Boolean).join(' · ') || 'Field officer') + '</div></div>' + shiftBadge(o.shift) + '</div>' +
+        whereLine(o) + ordersHtml(o.orders) +
+        (hasLoc(o) ? '<div class="fo-actions"><button type="button" class="btn-ghost js-fo-show" data-u="' + e(o.username) + '"><i class="fa-solid fa-map-location-dot"></i> Show on map</button></div>' : '') +
+      '</div>';
+    }).join('');
+  }
+
+  document.addEventListener('click', function (ev) {
+    var b = ev.target.closest('.js-fo-show');
+    if (!b || !map) return;
+    var m = markers[b.dataset.u];
+    if (!m) return;
+    map.setView(m.getLatLng(), 16);
+    m.openPopup();
+    document.getElementById('map').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+
+  drawVehicles();
+  drawOfficers();
+  renderList();
+  if (map) MaxSeatMap.fit(map, allPoints());
+
+  async function refresh() {
+    try {
+      var res = await fetch('/api/ltfrb/officers', { cache: 'no-store' });
+      if (!res.ok) return;
+      data = await res.json();
+      drawOfficers();
+      renderList();
+    } catch (err) {}
+  }
+  setInterval(refresh, 15000);
+})();
+</script>
+{% endblock %}

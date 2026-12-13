@@ -1042,14 +1042,22 @@ HELP_GUIDES = {
                    "Pick an officer, or leave it on Any field officer on duty. You can add a note, like where the vehicle is heading. Press Send order.",
                    "The order shows under Open orders. The driver's screen also shows a notice.",
                    "When the officer files the interception on the app, the order closes by itself. Press Cancel order if it is no longer needed."]},
+        {"title": "Field officers", "icon": "fa-user-shield", "href": "/field_officers",
+         "what": "Where each field officer is right now, whether they are on duty, and the orders they have.",
+         "steps": ["Officers who are On Duty share their location from the MaxSeat app about every 30 seconds.",
+                   "Press an officer in the list to find them on the map. Vehicles that need an officer show on the map too.",
+                   "Off Duty officers don't share their location."]},
         {"title": "Passenger reports", "icon": "fa-bullhorn", "href": "/passenger_reports",
-         "what": "Complaints passengers sent from the mobile app, like overloading or a hot cabin.",
-         "steps": ["New reports are at the top.", "Press Mark reviewed once you have looked at a report.",
+         "what": "Complaints passengers sent from the mobile app, like overloading or a very warm cabin.",
+         "steps": ["New reports are at the top.",
+                   "Press Send officer to send a field officer to a report. Officers only see a report in the app after you send them.",
+                   "What the vehicle's cooperative did, like reprimanding the driver, shows under the status.",
+                   "Press Mark reviewed once you have looked at a report.",
                    "Press Resolve when it has been handled, and write what was done. Press Reopen if it needs more work."]},
         {"title": "Violation records", "icon": "fa-database", "href": "/records",
          "what": "Every overloading and high temperature incident the sensors caught.", "steps": ["Scroll or search to find a vehicle's past incidents."]},
         {"title": "Enforcement actions", "icon": "fa-ticket", "href": "/citations",
-         "what": "Every warning, ticket and hold that field officers filed on the app.", "steps": ["Each line shows the vehicle, what the officer did, the fine, and its status."]},
+         "what": "Every warning, ticket and hold that field officers filed on the app.", "steps": ["Each line shows the vehicle, what the officer did, the fine, and its status.", "Cabin temperature alone has no fine."]},
         {"title": "Seat approvals", "icon": "fa-chair", "href": "/ltfrb/seating",
          "what": "Cooperatives send each vehicle's seating setup here. A change is only used after you approve it.",
          "steps": ["Compare Approved now with Asking for on each request.", "Check that the numbers match what the vehicle's franchise allows.",
@@ -1070,11 +1078,8 @@ HELP_GUIDES = {
          "what": "Your vehicles, their drivers, and their seating.",
          "steps": ["Press Add a vehicle, fill in its details and seating, then save. The LTFRB checks its seating.",
                    "Use Assign driver to shift to pick who drives each vehicle.",
+                   "To change how many passengers a vehicle may carry, type the new seated and standing numbers under Seating configuration and press Submit to LTFRB. The vehicle keeps its current limit until the LTFRB approves.",
                    "If the LTFRB turned down a seating setup, the reason shows on the vehicle."]},
-        {"title": "Passenger limits", "icon": "fa-sliders", "href": "/configure_seating",
-         "what": "Where you change how many passengers a vehicle may carry. The LTFRB approves every change.",
-         "steps": ["Type the new seated and standing numbers for the vehicle.", "Press Send to LTFRB. The vehicle keeps its current limit for now.",
-                   "Check LTFRB check: Approved means the new limit is in use. Not approved shows the LTFRB's reason; fix it and send again."]},
         {"title": "Drivers", "icon": "fa-id-card", "href": "/coop/drivers",
          "what": "Your drivers' accounts.",
          "steps": ["Press Add driver, fill in their name and mobile number, then press the green button. Their login is texted to them.",
@@ -1083,7 +1088,10 @@ HELP_GUIDES = {
          "what": "Your vehicles that are breaking a rule now, and what field officers did about them.",
          "steps": ["Live Violations shows what is happening now.", "Enforcement Actions shows the warnings, tickets and holds given to your vehicles."]},
         {"title": "Passenger reports", "icon": "fa-bullhorn", "href": "/passenger_reports",
-         "what": "Complaints passengers sent about your vehicles.", "steps": ["Read each report and talk to the driver if needed."]},
+         "what": "Complaints passengers sent about your vehicles.",
+         "steps": ["Read each report and talk to the driver if needed.",
+                   "Press Record action to write what you did, like Reprimanded the driver. You can add a note.",
+                   "The passenger sees it under Actions done in the app, and the LTFRB sees it too."]},
         {"title": "Records", "icon": "fa-database", "href": "/records",
          "what": "Every overloading and high temperature incident on your vehicles.", "steps": ["Scroll or search to find a vehicle's past incidents."]},
         {"title": "Reports", "icon": "fa-chart-bar", "href": "/coop/reports",
@@ -1464,12 +1472,11 @@ async def admin_reset_password(request: Request):
               request.client.host if request.client else "unknown", "red")
     return JSONResponse({"success": True, "username": username, "password": temp_pw})
 
-@app.get("/configure_seating", response_class=HTMLResponse)
+@app.get("/configure_seating")
 async def configure_seating(request: Request):
+    """Old Passenger limits page: seating is changed on Vehicles now."""
     if get_role(request) != 'cooperative': return RedirectResponse(url="/dashboard", status_code=302)
-    username  = request.session.get('username')
-    coop_puvs = get_coop_puvs(username)
-    return TR(request, "cooperative/configure_seating.html", {"role": "cooperative", "puvs": coop_puvs, "messages": get_flash(request)})
+    return RedirectResponse(url="/coop/fleet", status_code=302)
 
 @app.post("/api/update_capacity")
 async def update_capacity(request: Request):
@@ -1906,6 +1913,50 @@ def field_officers() -> list:
             for k, v in users.items() if v.get("role") == "enforcer"]
     return sorted(rows, key=lambda r: (order.get(r["shift"], 3), r["name"].lower()))
 
+# --- Field officers' locations (shared by the enforcer app while On Duty) ---
+# Kept in their own store, one entry per officer, so frequent updates never rewrite the account.
+_officer_loc    = TokenStore("officerloc")      # username -> {"lat","lng","acc","ts","at","bg"}
+OFFICER_FRESH_S = 180                           # older than this shows as "last seen", not live
+
+def report_dispatch(c: dict):
+    """The LTFRB's officer order on a passenger report, or None."""
+    d = (c or {}).get("dispatch")
+    return d if isinstance(d, dict) and d.get("at") else None
+
+def report_for_officer(c: dict, username: str) -> bool:
+    """An enforcer sees a passenger report only after the LTFRB sent them (or any officer) to it."""
+    d = report_dispatch(c)
+    return bool(d) and (not d.get("officer") or d.get("officer") == username)
+
+def officers_overview():
+    """Every field officer for the LTFRB's Field officers page: duty, last known place, current orders.
+    Returns (officers, orders that went to any officer on duty)."""
+    now = time.time()
+    locs = dict(_officer_loc.items())
+    orders = {}
+    for p in puv_database:
+        d = open_dispatch(p)
+        if d:
+            orders.setdefault(d.get("officer") or "*", []).append(
+                {"kind": "vehicle", "label": f"Vehicle {p.get('plate', '')}", "at": report_engine.fmt_when(d.get("at")), "note": d.get("note", "")})
+    for c in complaints_db:
+        d = report_dispatch(c)
+        if d and c.get("status", "open") != "resolved":
+            orders.setdefault(d.get("officer") or "*", []).append(
+                {"kind": "report", "label": f"Report {c.get('serial', '')} · {c.get('plate', '')}", "at": report_engine.fmt_when(d.get("at")), "note": d.get("note", "")})
+    rows = []
+    for o in field_officers():
+        u = users.get(o["username"], {})
+        loc = locs.get(o["username"]) if o["shift"] != "Off Duty" else None
+        loc = loc if isinstance(loc, dict) and _valid_coords(loc.get("lat"), loc.get("lng")) else None
+        rows.append({**o, "badge": u.get("badge", ""), "station": u.get("precinct", ""),
+                     "lat": loc["lat"] if loc else None, "lng": loc["lng"] if loc else None,
+                     "acc": loc.get("acc") if loc else None, "background": bool(loc and loc.get("bg")),
+                     "seen": ago_text(loc["ts"]) if loc else "", "seen_at": report_engine.fmt_when(loc.get("at")) if loc else "",
+                     "live": bool(loc) and o["shift"] == "On Duty" and now - loc["ts"] <= OFFICER_FRESH_S,
+                     "orders": orders.get(o["username"], [])})
+    return rows, orders.get("*", [])
+
 def open_dispatch(puv: dict):
     d = puv.get("dispatch")
     return d if isinstance(d, dict) and d.get("id") else None
@@ -1931,6 +1982,27 @@ def close_dispatch(puv: dict, status: str, by: str, citation: str = "") -> bool:
     puv.pop("dispatch", None)
     db_save_puv(puv["id"], puv)
     return True
+
+@app.get("/field_officers", response_class=HTMLResponse)
+async def field_officers_page(request: Request):
+    if get_role(request) != 'ltfrb': return RedirectResponse(url="/dashboard", status_code=302)
+    compute_puv_stats()
+    officers, any_orders = officers_overview()
+    needing = [{"id": p["id"], "plate": p["plate"], "lat": p["lat"], "lng": p["lng"], "has_gps": p["has_gps"],
+                "passengers": p["passengers"], "limit": p["limit"], "temp": p.get("temp", 0),
+                "is_violator": p["is_violator"], "is_overheating": p["is_overheating"], "sent": bool(open_dispatch(p))}
+               for p in puv_database if p["is_violator"] or p["is_overheating"]]
+    return TR(request, "enforcer/field_officers.html", {
+        "role": "ltfrb", "officers": officers, "any_orders": any_orders, "needing": needing,
+    })
+
+@app.get("/api/ltfrb/officers")
+async def ltfrb_officers(request: Request):
+    """Polled by the Field officers page to move the officers on the map."""
+    if get_role(request) != 'ltfrb':
+        return JSONResponse({"error": "Unauthorized"}, status_code=401)
+    officers, any_orders = officers_overview()
+    return JSONResponse({"officers": officers, "any_orders": any_orders}, headers={"Cache-Control": "no-store"})
 
 @app.get("/dispatch_orders", response_class=HTMLResponse)
 async def dispatch_orders(request: Request):
@@ -2562,6 +2634,7 @@ async def mobile_logout(request: Request):
     auth  = request.headers.get("Authorization", "")
     token = auth[7:] if auth.startswith("Bearer ") else ""
     mobile_tokens.pop(token, None)
+    _officer_loc.pop(mobile_user.get("username", ""), None)   # signed out: location no longer shared
     return JSONResponse({"success": True})
 
 # ==========================================
@@ -2685,8 +2758,34 @@ async def mobile_shift(request: Request):
         return JSONResponse({"success": False, "error": "Pick On Duty, On Break or Off Duty."}, status_code=400)
     user["shift_status"] = status
     db_save_user(username, user)
+    if status == "Off Duty":
+        _officer_loc.pop(username, None)        # off duty: the LTFRB no longer sees where they are
     log_audit(username, f"SHIFT: {status}", request.client.host if request.client else "unknown", "blue")
     return JSONResponse({"success": True, **enforcer_profile(username, user)})
+
+@app.post("/api/mobile/location")
+async def mobile_location(request: Request):
+    """The enforcer app's position, sent about every 30 seconds while the officer is On Duty
+    (also from the background in the installed app). The LTFRB sees it on Field officers."""
+    username, user = _enforcer_account(request)
+    if not username:
+        return user
+    if (user.get("shift_status") or "On Duty") != "On Duty":
+        return JSONResponse({"success": False, "sharing": False,
+                             "error": "You're not On Duty, so your location isn't shared."}, status_code=409)
+    data = await _json_body(request)
+    coords = _valid_coords(data.get("lat"), data.get("lng"))
+    if not coords:
+        return JSONResponse({"success": False, "error": "No location fix yet."}, status_code=400)
+    acc = _as_float(data.get("accuracy"), None)
+    fix = {"lat": round(coords[0], 6), "lng": round(coords[1], 6),
+           "acc": round(acc) if acc is not None else None, "bg": bool(data.get("background")),
+           "ts": int(time.time()), "at": ph_now_iso()}
+    try:
+        _officer_loc[username] = fix
+    except Exception:
+        return JSONResponse({"success": False, "error": "Couldn't save your location. Trying again soon."}, status_code=503)
+    return JSONResponse({"success": True, "sharing": True, "at": fix["at"]})
 
 def _record_row(c: dict, me: str) -> dict:
     """One citation as a violation record for the app."""
@@ -2795,14 +2894,20 @@ async def mobile_intercept(request: Request):
     serial = f"CT-{len(citations_db)+1:04d}-M"
     fine_map = {"ticket": "₱5,000.00", "apprehend": "₱10,000.00", "warning": "₱0.00"}
     puv = next((p for p in puv_database if p["plate"] == plate), None) or {}
+    violations = [v for v, hit in (("OVERLOAD", (puv.get("passengers") or 0) > pax_limit(puv) > 0),
+                                   ("THERMAL",  (puv.get("temp") or 0) >= HOT_C)) if hit]
+    temp_only = violations == ["THERMAL"]          # no fines for cabin temperature
+    if temp_only and action == "ticket":
+        action = "warning"
+    fine = "₱0.00" if temp_only else fine_map.get(action, "₱0.00")
     citation = {
         "serial":  serial,
         "plate":   plate,
         "company": puv.get("company", "Unknown"),
         "officer": mobile_user["username"],
         "agency":  mobile_user.get("agency", ""),
-        "fine":    fine_map.get(action, "₱0.00"),
-        "status":  "PENDING" if action in ("ticket", "apprehend") else "RESOLVED",
+        "fine":    fine,
+        "status":  "PENDING" if action in ("ticket", "apprehend") and fine != "₱0.00" else "RESOLVED",
         "date":    datetime.date.today().isoformat(),
         "at":      ph_now_iso(),
         "notes":   notes,
@@ -2811,8 +2916,7 @@ async def mobile_intercept(request: Request):
         # What the PUV looked like when the enforcer acted (for Violation Records)
         "passengers": puv.get("passengers"), "capacity": pax_limit(puv),
         "temp":       puv.get("temp"),       "loc_name": puv.get("loc_name", ""),
-        "violations": [v for v, hit in (("OVERLOAD", (puv.get("passengers") or 0) > pax_limit(puv) > 0),
-                                        ("THERMAL",  (puv.get("temp") or 0) >= HOT_C)) if hit],
+        "violations": violations,
     }
     citations_db.append(citation)
     db_append_citation(citation)
@@ -2825,7 +2929,9 @@ async def mobile_intercept(request: Request):
         "serial":  serial,
         "plate":   plate,
         "action":  action,
-        "message": f"Interception report {serial} submitted successfully.",
+        "fine":    fine,
+        "message": f"Interception report {serial} submitted successfully."
+                   + (" No fine: cabin temperature only." if temp_only else ""),
     })
 
 # ==========================================
@@ -3071,7 +3177,8 @@ async def passenger_my_complaints(request: Request):
     pax_user = get_passenger_user(request)
     if not pax_user:
         return JSONResponse({"error": "Unauthorized."}, status_code=401)
-    mine = [{k: v for k, v in c.items() if k != "status_by"}
+    mine = [{**{k: v for k, v in c.items() if k not in ("status_by", "dispatch", "actions_done")},
+             "actions_done": public_actions(c)}
             for c in complaints_db if c.get("reporter") == pax_user["username"]]
     mine.sort(key=lambda c: c.get("timestamp", ""), reverse=True)   # newest first
     return JSONResponse({"complaints": mine})
@@ -3084,6 +3191,19 @@ REPORT_TYPES = {
     "other":    "Other violation",
 }
 REPORT_STATUSES = ("open", "reviewed", "resolved")
+# What a cooperative did about a report on one of its vehicles. The passenger sees these
+# as "Actions done" in the app; the LTFRB sees them on Passenger reports.
+COOP_REPORT_ACTIONS = {
+    "talked":      "Talked to the driver",
+    "reprimanded": "Reprimanded the driver",
+    "suspended":   "Suspended the driver",
+    "other":       "Other action",
+}
+
+def public_actions(c: dict) -> list:
+    """A report's actions done, without staff usernames (safe for the passenger app)."""
+    return [{"label": a.get("label", ""), "note": a.get("note", ""), "at": a.get("at", ""), "org": a.get("org", "")}
+            for a in (c.get("actions_done") or []) if isinstance(a, dict)]
 REPORT_VIEWERS  = ("ltfrb", "cooperative")   # system admins don't handle passenger reports
 REPORT_EDITORS  = ("ltfrb",)
 
@@ -3131,6 +3251,8 @@ async def passenger_reports_page(request: Request, status: str = "all"):
     return TR(request, "passenger_reports.html", {
         "role": role, "reports": shown, "counts": counts, "filter": status,
         "types": REPORT_TYPES, "company": company, "can_update": role in REPORT_EDITORS,
+        "officers": field_officers() if role == "ltfrb" else [],
+        "can_act": role == "cooperative", "coop_actions": COOP_REPORT_ACTIONS,
     })
 
 
@@ -3179,13 +3301,101 @@ async def update_report_status(serial: str, request: Request):
                                    request.client.host if request.client else "unknown")
 
 
+@app.post("/api/ltfrb/reports/{serial}/dispatch")
+async def ltfrb_report_dispatch(serial: str, request: Request):
+    """Send a field officer (or any officer on duty) to a passenger report.
+    Officers only see a report in the app after this."""
+    if get_role(request) != 'ltfrb':
+        return JSONResponse({"success": False, "error": "Only LTFRB admins send officers."}, status_code=403)
+    data = await _json_body(request)
+    serial = clean_text(serial, 40).upper()
+    record = next((c for c in complaints_db if c.get("serial") == serial), None)
+    if not record:
+        return JSONResponse({"success": False, "error": "That report no longer exists."}, status_code=404)
+    if record.get("status") == "resolved":
+        return JSONResponse({"success": False, "error": "This report is already resolved. Reopen it first."})
+    officer = clean_text(data.get("officer", ""), 60)
+    if officer and users.get(officer, {}).get("role") != "enforcer":
+        return JSONResponse({"success": False, "error": "Pick a field officer from the list."})
+    me = request.session.get('username', 'ltfrb')
+    officer_name = (list_name(users[officer]) or f"ID {officer}") if officer else "Any field officer on duty"
+    puv = next((p for p in puv_database if (p.get("plate") or "").upper() == (record.get("plate") or "").upper()), None)
+    where = _valid_coords(puv.get("lat"), puv.get("lng")) if puv and _has_gps(puv) else None
+    d = {"officer": officer, "officer_name": officer_name, "at": ph_now_iso(), "by": me,
+         "by_name": list_name(users.get(me, {})) or me, "note": clean_text(data.get("note", ""), 300),
+         "lat": where[0] if where else None, "lng": where[1] if where else None}
+    try:
+        saved = db_update_complaint(serial, {"dispatch": d})
+    except Exception as e:
+        print(f"[DB] report dispatch failed: {e}")
+        return JSONResponse({"success": False, "error": "Couldn't save. Please try again."}, status_code=503)
+    record.update(saved or {"dispatch": d})
+    log_audit(me, f"REPORT_DISPATCH: {serial} · {record.get('plate', '')} · {officer_name}",
+              request.client.host if request.client else "unknown", "red")
+    await notify_data_changed("complaints")
+    return JSONResponse({"success": True, "serial": serial, "officer_name": officer_name})
+
+@app.post("/api/ltfrb/reports/{serial}/dispatch/cancel")
+async def ltfrb_report_dispatch_cancel(serial: str, request: Request):
+    if get_role(request) != 'ltfrb':
+        return JSONResponse({"success": False, "error": "Only LTFRB admins cancel this."}, status_code=403)
+    serial = clean_text(serial, 40).upper()
+    record = next((c for c in complaints_db if c.get("serial") == serial), None)
+    if not record or not report_dispatch(record):
+        return JSONResponse({"success": False, "error": "No officer was sent to this report."}, status_code=404)
+    me = request.session.get('username', 'ltfrb')
+    try:
+        saved = db_update_complaint(serial, {"dispatch": None})
+    except Exception as e:
+        print(f"[DB] report dispatch cancel failed: {e}")
+        return JSONResponse({"success": False, "error": "Couldn't save. Please try again."}, status_code=503)
+    record.update(saved or {"dispatch": None})
+    log_audit(me, f"REPORT_DISPATCH_CANCELLED: {serial}", request.client.host if request.client else "unknown", "blue")
+    await notify_data_changed("complaints")
+    return JSONResponse({"success": True})
+
+@app.post("/api/coop/reports/{serial}/action")
+async def coop_report_action(serial: str, request: Request):
+    """The cooperative records what it did about a report on one of its vehicles,
+    like reprimanding the driver. The passenger sees it in My Reports."""
+    if get_role(request) != 'cooperative':
+        return JSONResponse({"success": False, "error": "Only the vehicle's cooperative records this."}, status_code=403)
+    data = await _json_body(request)
+    serial = clean_text(serial, 40).upper()
+    record = next((c for c in visible_reports(request) if c.get("serial") == serial), None)
+    if not record:
+        return JSONResponse({"success": False, "error": "That report isn't about one of your vehicles."}, status_code=404)
+    action = clean_text(data.get("action", ""), 20)
+    if action not in COOP_REPORT_ACTIONS:
+        return JSONResponse({"success": False, "error": "Pick what you did."}, status_code=400)
+    note = clean_text(data.get("note", ""), 300)
+    if action == "other" and not note:
+        return JSONResponse({"success": False, "error": "Write what you did."}, status_code=400)
+    me = request.session.get('username', '')
+    u = users.get(me, {})
+    entry = {"by": "cooperative", "action": action, "label": COOP_REPORT_ACTIONS[action], "note": note,
+             "at": ph_now_iso(), "org": u.get("organization") or list_name(u) or "The cooperative", "user": me}
+    actions = (list(record.get("actions_done") or []) + [entry])[-20:]
+    try:
+        saved = db_update_complaint(serial, {"actions_done": actions})
+    except Exception as e:
+        print(f"[DB] report action failed: {e}")
+        return JSONResponse({"success": False, "error": "Couldn't save. Please try again."}, status_code=503)
+    record.update(saved or {"actions_done": actions})
+    log_audit(me, f"REPORT_ACTION: {serial} · {record.get('plate', '')} · {entry['label']}",
+              request.client.host if request.client else "unknown", "green")
+    await notify_data_changed("complaints")
+    return JSONResponse({"success": True, "serial": serial, "actions_done": public_actions(record)})
+
 # --- LTFRB field officers: passenger reports in the mobile app ---
 @app.get("/api/mobile/passenger-reports")
 async def mobile_passenger_reports(request: Request, status: str = "all"):
     mobile_user = get_mobile_user(request)
     if not mobile_user:
         return JSONResponse({"success": False, "error": "Unauthorized."}, status_code=401)
-    items = sorted(complaints_db, key=lambda c: c.get("timestamp", ""), reverse=True)
+    me = mobile_user.get("username", "")
+    items = sorted((c for c in complaints_db if report_for_officer(c, me)),     # only reports the LTFRB sent them to
+                   key=lambda c: (report_dispatch(c) or {}).get("at", "") or c.get("timestamp", ""), reverse=True)
     counts = {s: sum(1 for c in items if c.get("status", "open") == s) for s in REPORT_STATUSES}
     counts["all"] = len(items)
     if status in REPORT_STATUSES:
@@ -3204,6 +3414,9 @@ async def mobile_passenger_report_status(serial: str, request: Request):
     mobile_user = get_mobile_user(request)
     if not mobile_user:
         return JSONResponse({"success": False, "error": "Unauthorized."}, status_code=401)
+    record = next((c for c in complaints_db if c.get("serial") == clean_text(serial, 40).upper()), None)
+    if record and not report_for_officer(record, mobile_user.get("username", "")):
+        return JSONResponse({"error": "The LTFRB hasn't sent you to this report."}, status_code=403)
     try:
         body = await request.json()
     except Exception:

@@ -392,6 +392,9 @@
         <a href="/dispatch_orders" onclick="showLoader('Loading...')" class="nav-link {{ 'active' if request.url.path == '/dispatch_orders' }}">
             <i class="fa-solid fa-location-crosshairs"></i> Dispatch orders
         </a>
+        <a href="/field_officers" onclick="showLoader('Loading...')" class="nav-link {{ 'active' if request.url.path == '/field_officers' }}">
+            <i class="fa-solid fa-user-shield"></i> Field officers
+        </a>
         <a href="/passenger_reports" onclick="showLoader('Loading...')" class="nav-link {{ 'active' if request.url.path == '/passenger_reports' }}">
             <i class="fa-solid fa-bullhorn"></i> Passenger reports
             {% if new_reports %}<span class="nav-count" title="{{ new_reports }} new">{{ new_reports }}</span>{% endif %}
@@ -415,9 +418,6 @@
         <span class="nav-section">Fleet operations</span>
         <a href="/coop/fleet" onclick="showLoader('Loading...')" class="nav-link {{ 'active' if request.url.path == '/coop/fleet' }}">
             <i class="fa-solid fa-bus"></i> Vehicles
-        </a>
-        <a href="/configure_seating" onclick="showLoader('Loading...')" class="nav-link {{ 'active' if request.url.path == '/configure_seating' }}">
-            <i class="fa-solid fa-sliders"></i> Passenger limits
         </a>
         <a href="/coop/drivers" onclick="showLoader('Loading...')" class="nav-link {{ 'active' if request.url.path == '/coop/drivers' }}">
             <i class="fa-solid fa-id-card"></i> Drivers

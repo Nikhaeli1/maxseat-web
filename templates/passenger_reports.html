@@ -15,14 +15,20 @@
   .pr-actions { display: flex; flex-wrap: wrap; gap: 6px; }
   .pr-actions .btn { padding: 7px 12px; font-size: 12.5px; }
   .pr-meta { font-size: 12px; color: var(--text-muted); margin-top: 3px; }
+  .pr-sent { font-size: 13px; margin-bottom: 8px; line-height: 1.4; max-width: 240px; }
+  .pr-sent i { color: var(--accent-ink); margin-right: 4px; }
+  .pr-wait { font-size: 12.5px; color: var(--text-muted); margin-bottom: 8px; max-width: 240px; }
+  .pr-acts { margin-top: 8px; max-width: 260px; border-left: 3px solid var(--accent-ink); padding-left: 9px; }
+  .pr-acts-h { font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .4px; color: var(--text-muted); }
+  .pr-act { font-size: 13px; margin-top: 4px; line-height: 1.35; }
 </style>
 
 <div class="page-row">
     <div>
         <h1 class="page-title">Passenger reports</h1>
         <p class="page-subtitle">
-            {% if role == 'cooperative' %}Violations passengers reported about your vehicles through the MaxSeat app.
-            {% else %}Violations passengers reported through the MaxSeat app. Mark each one reviewed or resolved; the passenger sees the update in the app.{% endif %}
+            {% if role == 'cooperative' %}Violations passengers reported about your vehicles through the MaxSeat app. Press Record action to write what you did; the passenger sees it in the app.
+            {% else %}Violations passengers reported through the MaxSeat app. Send an officer to a report so it shows in their app, then mark it reviewed or resolved; the passenger sees the update.{% endif %}
         </p>
     </div>
 </div>
@@ -43,6 +49,7 @@
                 <th>At the time</th>
                 <th>Status</th>
                 {% if can_update %}<th>Update</th>{% endif %}
+                {% if can_act %}<th>Your action</th>{% endif %}
             </tr>
         </thead>
         <tbody data-live="report-rows">
@@ -73,10 +80,35 @@
                     <span class="badge {{ badge[st] }}"><i class="fa-solid {{ icons[st] }}"></i> {{ labels[st] }}</span>
                     {% if c.status_at and st != 'open' %}<div class="pr-meta">{{ c.status_at|replace('T', ' ')|truncate(16, True, '') }}</div>{% endif %}
                     {% if c.note %}<div class="pr-note"><b>Action taken:</b> {{ c.note }}</div>{% endif %}
+                    {% set acts = c.actions_done or [] %}
+                    {% if acts %}
+                    <div class="pr-acts">
+                        <div class="pr-acts-h">Actions done</div>
+                        {% for a in acts %}
+                        <div class="pr-act"><b>{{ a.label }}</b>{% if role != 'cooperative' and a.org %} · {{ a.org }}{% endif %}
+                            <div class="pr-meta">{{ (a.at or '')|replace('T', ' ')|truncate(16, True, '') }}{% if a.note %} · “{{ a.note }}”{% endif %}</div></div>
+                        {% endfor %}
+                    </div>
+                    {% endif %}
                 </td>
                 {% if can_update %}
+                {% set d = c.dispatch if c.dispatch is mapping else none %}
                 <td>
+                    {% if d %}
+                    <div class="pr-sent"><i class="fa-solid fa-user-shield" aria-hidden="true"></i>Sent to <b>{{ d.officer_name }}</b>
+                        <div class="pr-meta">{{ (d.at or '')|replace('T', ' ')|truncate(16, True, '') }}{% if d.note %} · “{{ d.note }}”{% endif %}</div></div>
+                    {% elif st != 'resolved' %}
+                    <div class="pr-wait">No officer sent. Officers don't see this report in the app yet.</div>
+                    {% endif %}
                     <div class="pr-actions">
+                        {% if st != 'resolved' %}
+                        {% if d %}
+                        <button class="btn-ghost" type="button" onclick="sendReportOfficer({{ c.serial|js }}, {{ (c.plate or '')|js }}, {{ types.get(c.complaint, c.complaint|capitalize)|js }})"><i class="fa-solid fa-user-pen"></i> Change officer</button>
+                        <button class="btn-ghost" type="button" onclick="cancelReportOfficer({{ c.serial|js }})"><i class="fa-solid fa-xmark"></i> Take back</button>
+                        {% else %}
+                        <button class="btn btn-danger" type="button" onclick="sendReportOfficer({{ c.serial|js }}, {{ (c.plate or '')|js }}, {{ types.get(c.complaint, c.complaint|capitalize)|js }})"><i class="fa-solid fa-location-crosshairs"></i> Send officer</button>
+                        {% endif %}
+                        {% endif %}
                         {% if st == 'open' %}
                         <button class="btn btn-outline js-report-status" data-serial="{{ c.serial }}" data-status="reviewed" type="button"><i class="fa-solid fa-magnifying-glass"></i> Mark reviewed</button>
                         {% endif %}
@@ -88,10 +120,15 @@
                     </div>
                 </td>
                 {% endif %}
+                {% if can_act %}
+                <td>
+                    <button class="btn btn-primary" type="button" onclick="recordAction({{ c.serial|js }}, {{ (c.plate or '')|js }})"><i class="fa-solid fa-clipboard-check"></i> Record action</button>
+                </td>
+                {% endif %}
             </tr>
             {% else %}
             <tr>
-                <td colspan="{{ 6 if can_update else 5 }}">
+                <td colspan="{{ 6 if (can_update or can_act) else 5 }}">
                     <div class="empty-state">
                         <i class="fa-solid fa-bullhorn"></i>
                         {% if filter == 'all' %}
@@ -109,7 +146,45 @@
     </table>
 </div>
 
+{% if can_act %}
+<script>
+window.COOP_ACTIONS = {{ coop_actions.items() | list | tojson }};   // [[key, label], ...] in order
+function raEsc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+async function recordAction(serial, plate) {
+  var opts = COOP_ACTIONS.map(function (a) {
+    return '<option value="' + raEsc(a[0]) + '">' + raEsc(a[1]) + '</option>';
+  }).join('');
+  var r = await Swal.fire({
+    title: 'What did you do about ' + raEsc(serial) + '?',
+    html: '<div style="text-align:left;font-size:14px;">'
+        + '<p style="margin:0 0 14px;color:var(--text-muted);">' + raEsc(plate) + '. The passenger who reported it sees this in the MaxSeat app.</p>'
+        + '<label for="ra-action" style="font-weight:700;font-size:13px;">Action</label>'
+        + '<select id="ra-action" class="swal2-select" style="display:block;width:100%;margin:6px 0 16px;">' + opts + '</select>'
+        + '<label for="ra-note" style="font-weight:700;font-size:13px;">Note <span style="font-weight:500;color:var(--text-muted);">(optional, needed for Other action)</span></label>'
+        + '<textarea id="ra-note" class="swal2-textarea" maxlength="300" style="display:block;width:100%;margin:6px 0 0;"></textarea>'
+        + '</div>',
+    showCancelButton: true, confirmButtonText: 'Save action', confirmButtonColor: '#2F6F5A', focusConfirm: false,
+    preConfirm: function () {
+      var a = document.getElementById('ra-action').value, n = document.getElementById('ra-note').value.trim();
+      if (a === 'other' && !n) { Swal.showValidationMessage('Write what you did.'); return false; }
+      return { action: a, note: n };
+    }
+  });
+  if (!r.isConfirmed) return;
+  showLoader('Saving...');
+  var res = await fetch('/api/coop/reports/' + encodeURIComponent(serial) + '/action', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(r.value)
+  });
+  var d = await res.json().catch(function () { return {}; });
+  hideLoader();
+  if (!d.success) { popAlert('Not saved', d.error || 'Please try again.', 'error'); return; }
+  location.reload();
+}
+</script>
+{% endif %}
 {% if can_update %}
+<script>window.MS_OFFICERS = {{ officers | tojson }};</script>
+<script src="{{ url_for('static', path='js/dispatch.js') }}?v={{ ASSET_V }}"></script>
 <script>
 document.addEventListener('click', async function (e) {
   var b = e.target.closest('.js-report-status');
