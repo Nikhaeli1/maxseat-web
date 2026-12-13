@@ -54,7 +54,7 @@
         <h1>Confirm your number</h1>
         <p class="sub">Hi {{ full_name }}! We'll text a 6-digit code to your phone. Type it here to confirm your number.</p>
         <label for="mobile">Your mobile number</label>
-        <input id="mobile" type="tel" inputmode="tel" autocomplete="tel" placeholder="0917 123 4567" value="{{ status.mobile }}">
+        <input id="mobile" type="tel" inputmode="tel" autocomplete="tel" value="{{ status.mobile }}">
         <button class="btn" id="send" type="button">Text me a code</button>
         <div class="err" id="err1"></div>
     </section>

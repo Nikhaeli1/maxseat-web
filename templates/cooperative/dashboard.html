@@ -95,7 +95,7 @@
       {% for puv in puvs %}
       {% set overload = puv.passengers > puv.capacity %}
       {% set pct = (puv.passengers / puv.capacity * 100)|int if puv.capacity > 0 else 0 %}
-      {% set hot = puv.temp >= 37.5 %}
+      {% set hot = puv.temp >= HOT_C %}
       <tr>
         <td>
           <span style="font-weight:800;font-size:13px;color:var(--accent-ink);">{{ puv.plate }}</span>
@@ -166,7 +166,7 @@
         </div>
       </div>
       {% endif %}
-      {% if puv.temp >= 37.5 %}
+      {% if puv.temp >= HOT_C %}
       {% set _ = has_violations.append(1) %}
       <div class="activity-item">
         <div class="activity-dot" style="background:var(--mango-soft);box-shadow:0 0 6px var(--mango-soft);"></div>
@@ -193,7 +193,7 @@
 <script>
 var puvData = JSON.parse(document.getElementById('coop-puv-data').textContent);
 var map = MaxSeatMap.create('coop-map', { fitAll: function () { return MaxSeatLive.trackedPuvs(); } });
-function coopColor(p) { return p.passengers > p.capacity ? '#C6F24E' : (p.temp >= 37.5 ? '#DDF79A' : '#2F6F5A'); }
+function coopColor(p) { return p.passengers > p.capacity ? '#C6F24E' : (p.temp >= {{ HOT_C }} ? '#DDF79A' : '#2F6F5A'); }
 function coopPopup(p) { return '<strong>'+esc(p.plate)+'</strong><br>'+esc(p.driver)+'<br>'+esc(p.passengers)+'/'+esc(p.capacity)+' pax<br>'+esc(p.temp)+'°C'+MaxSeatMap.noGpsNote(p); }
 function addCoopMarker(p) {
   if (!map) return;

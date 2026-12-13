@@ -94,27 +94,27 @@
 
     <div class="form-group">
       <label class="form-label">Full name</label>
-      <input id="p-fullname" type="text" class="form-control" value="{{ udata.get('full_name', '') }}" placeholder="First Last">
+      <input id="p-fullname" type="text" class="form-control" value="{{ udata.get('full_name', '') }}">
     </div>
 
     {% if role == 'admin' or role == 'cooperative' or role == 'ltfrb' %}
     <div class="form-group">
       <label class="form-label">Email address</label>
-      <input id="p-email" type="email" class="form-control" value="{{ udata.get('email', '') }}" placeholder="your@email.com">
+      <input id="p-email" type="email" class="form-control" value="{{ udata.get('email', '') }}">
     </div>
     {% endif %}
 
     {% if role == 'ltfrb' %}
     <div class="form-group">
       <label class="form-label">Mobile number</label>
-      <input id="p-mobile" type="text" class="form-control" value="{{ udata.get('mobile', '') }}" placeholder="0917-xxx-xxxx">
+      <input id="p-mobile" type="text" class="form-control" value="{{ udata.get('mobile', '') }}">
     </div>
     {% endif %}
 
     {% if role == 'enforcer' %}
     <div class="form-group">
       <label class="form-label">Mobile number</label>
-      <input id="p-mobile" type="text" class="form-control" value="{{ udata.get('mobile', '') }}" placeholder="0917-xxx-xxxx">
+      <input id="p-mobile" type="text" class="form-control" value="{{ udata.get('mobile', '') }}">
     </div>
     <div class="form-group">
       <label class="form-label">Shift status</label>
@@ -129,22 +129,22 @@
     {% if role == 'driver' %}
     <div class="form-group">
       <label class="form-label">Mobile number</label>
-      <input id="p-mobile" type="text" class="form-control" value="{{ udata.get('mobile', '') }}" placeholder="0920-xxx-xxxx">
+      <input id="p-mobile" type="text" class="form-control" value="{{ udata.get('mobile', '') }}">
     </div>
     <div class="form-group">
       <label class="form-label">Emergency contact</label>
-      <input id="p-emergency" type="text" class="form-control" value="{{ udata.get('emergency_contact', '') }}" placeholder="Name (09xx-xxx-xxxx)">
+      <input id="p-emergency" type="text" class="form-control" value="{{ udata.get('emergency_contact', '') }}">
     </div>
     {% endif %}
 
     {% if role == 'cooperative' %}
     <div class="form-group">
       <label class="form-label">Mobile number</label>
-      <input id="p-mobile" type="text" class="form-control" value="{{ udata.get('mobile', '') }}" placeholder="0912-xxx-xxxx">
+      <input id="p-mobile" type="text" class="form-control" value="{{ udata.get('mobile', '') }}">
     </div>
     <div class="form-group">
       <label class="form-label">Office address / route</label>
-      <input id="p-address" type="text" class="form-control" value="{{ udata.get('address', '') }}" placeholder="Route, City">
+      <input id="p-address" type="text" class="form-control" value="{{ udata.get('address', '') }}">
     </div>
     {% endif %}
 

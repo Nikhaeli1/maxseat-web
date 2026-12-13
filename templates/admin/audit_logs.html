@@ -26,16 +26,16 @@
       {% for log in logs %}
       <tr>
         <td style="font-family:inherit;font-variant-numeric:tabular-nums;font-size:13px;">
-          <i class="fa-regular fa-clock" style="color:var(--text-muted);margin-right:6px;"></i>{{ log.timestamp }}
+          <i class="fa-regular fa-clock" style="color:var(--text-muted);margin-right:6px;"></i>{{ log.timestamp | when_text or log.timestamp }}
         </td>
         <td><span style="font-weight:700;">{{ log.actor }}</span></td>
         <td>
           {% if log.category == 'green' %}
-            <span class="badge badge-green">{{ log.event }}</span>
+            <span class="badge badge-green" title="{{ log.event }}">{{ log.event | event_text }}</span>
           {% elif log.category == 'red' %}
-            <span class="badge badge-red">{{ log.event }}</span>
+            <span class="badge badge-red" title="{{ log.event }}">{{ log.event | event_text }}</span>
           {% else %}
-            <span class="badge badge-blue">{{ log.event }}</span>
+            <span class="badge badge-blue" title="{{ log.event }}">{{ log.event | event_text }}</span>
           {% endif %}
         </td>
         <td style="font-family:inherit;font-variant-numeric:tabular-nums;font-size:13px;color:var(--text-muted);">{{ log.ip }}</td>

@@ -129,6 +129,22 @@ class DBAvatar(Base):
     image        = Column(LargeBinary, nullable=False)
 
 
+class DBRecord(Base):
+    """Things that pile up over time, one row each:
+    kind "status"   – a vehicle's sensor box went online/offline, overload or heat started/ended
+    kind "reading"  – a passenger count / temperature reading (saved when it changes, or once a minute)
+    kind "gnss"     – a GPS position (saved when the vehicle moves, or once a minute)
+    kind "dispatch" – a dispatch order the LTFRB sent to field officers
+    kind "seat"     – the LTFRB approved or turned down a seating setup
+    ref is the vehicle id (as text), ts is Unix time."""
+    __tablename__ = "ms_records"
+    id   = Column(Integer, primary_key=True, autoincrement=True)
+    kind = Column(String, index=True, nullable=False)
+    ref  = Column(String, index=True, nullable=False, default="")
+    ts   = Column(Float, index=True, nullable=False)
+    data = Column(Text, nullable=False)
+
+
 # ── Schema creation ─────────────────────────────────────────────────────────
 def init_db():
     """Create all tables if they don't already exist."""
@@ -415,3 +431,75 @@ def db_delete_avatar(username: str):
     except Exception as e:
         print(f"[DB] db_delete_avatar error: {e}")
         raise   # never pretend data was saved
+
+
+# ── Records: vehicle logs, dispatch orders, seating decisions ───────────────
+def _record_out(row) -> dict:
+    out = json.loads(row.data)
+    out.update(id=row.id, kind=row.kind, ref=row.ref, ts=row.ts)
+    return out
+
+
+def db_add_records(items: list) -> list:
+    """items: [(kind, ref, ts, data), ...] saved in one go. Returns the new ids."""
+    if not items:
+        return []
+    try:
+        with SessionLocal() as session:
+            rows = [DBRecord(kind=k, ref=str(r or ""), ts=float(ts), data=json.dumps(d)) for k, r, ts, d in items]
+            session.add_all(rows)
+            session.commit()
+            return [row.id for row in rows]
+    except Exception as e:
+        print(f"[DB] db_add_records error: {e}")
+        raise   # never pretend data was saved
+
+
+def db_update_record(record_id: int, data: dict):
+    try:
+        with SessionLocal() as session:
+            row = session.get(DBRecord, int(record_id))
+            if row:
+                row.data = json.dumps({k: v for k, v in data.items() if k not in ("id", "kind", "ref", "ts")})
+                session.commit()
+    except Exception as e:
+        print(f"[DB] db_update_record error: {e}")
+        raise
+
+
+def db_get_record(record_id: int):
+    try:
+        with SessionLocal() as session:
+            row = session.get(DBRecord, int(record_id))
+            return _record_out(row) if row else None
+    except Exception as e:
+        print(f"[DB] db_get_record error: {e}")
+        return None
+
+
+def db_load_records(kinds, ref=None, since: float = None, limit: int = 500, oldest_first: bool = False) -> list:
+    """Newest first (or oldest first), at most `limit` rows."""
+    kinds = [kinds] if isinstance(kinds, str) else list(kinds)
+    try:
+        with SessionLocal() as session:
+            q = session.query(DBRecord).filter(DBRecord.kind.in_(kinds))
+            if ref is not None:
+                q = q.filter(DBRecord.ref == str(ref))
+            if since is not None:
+                q = q.filter(DBRecord.ts >= float(since))
+            q = q.order_by(DBRecord.ts.asc() if oldest_first else DBRecord.ts.desc(), DBRecord.id.desc())
+            return [_record_out(row) for row in q.limit(limit).all()]
+    except Exception as e:
+        print(f"[DB] db_load_records error: {e}")
+        return []
+
+
+def db_prune_records(kinds, older_than: float):
+    """Drop old log rows so the table doesn't grow forever."""
+    kinds = [kinds] if isinstance(kinds, str) else list(kinds)
+    try:
+        with SessionLocal() as session:
+            session.query(DBRecord).filter(DBRecord.kind.in_(kinds), DBRecord.ts < float(older_than)).delete(synchronize_session=False)
+            session.commit()
+    except Exception as e:
+        print(f"[DB] db_prune_records error: {e}")

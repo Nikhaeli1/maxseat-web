@@ -1,0 +1,26 @@
+{#- Easy-to-read helpers for pages people act on. Import with:
+      {% from "_easy.html" import easy_styles, steps with context %}
+    easy_styles(): bigger, sentence-case labels and table headings on this page (no tiny capitals).
+    steps([...]):  a short numbered "how it works" guide. -#}
+
+{% macro easy_styles() -%}
+<style>
+  .main-content .badge { text-transform:none; letter-spacing:.1px; font-size:12.5px; }
+  .main-content table th { text-transform:none; letter-spacing:0; font-size:13px; }
+  .main-content .page-subtitle { font-size:15px; line-height:1.6; max-width:900px; }
+  .ez-steps { display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px; margin:0 0 22px; padding:0; list-style:none; }
+  .ez-steps li { display:flex; gap:12px; align-items:flex-start; background:var(--card-bg); border:1px solid var(--border-color);
+                 border-radius:var(--radius-lg); padding:14px 16px; font-size:14px; line-height:1.5; }
+  .ez-num { flex-shrink:0; width:30px; height:30px; border-radius:50%; background:var(--primary); color:#14211B;
+            font-weight:800; font-size:15px; display:flex; align-items:center; justify-content:center; }
+  .ez-steps strong { display:block; font-size:14.5px; }
+</style>
+{%- endmacro %}
+
+{% macro steps(items, label='How it works') -%}
+<ol class="ez-steps" aria-label="{{ label }}">
+  {% for title, text in items %}
+  <li><span class="ez-num" aria-hidden="true">{{ loop.index }}</span><span><strong>{{ title }}</strong>{{ text }}</span></li>
+  {% endfor %}
+</ol>
+{%- endmacro %}

@@ -4,7 +4,7 @@
 
    Each page sets window.ACC before calling ubStart():
      ACC.defaultKey      group to show first, e.g. 'all' or 'ltfrb'
-     ACC.endpoint        where to POST the new account, e.g. '/api/ltfrb/enforcers'
+     ACC.endpoint        where to POST the new account, e.g. '/api/enforcers'
      ACC.idRole()        which ID series to show on Auto, e.g. 'enforcer'
      ACC.emailRequired() true when the email box must be filled in
      ACC.collect()       { fields: {...} } extra fields for the payload, or { error: '...' }
@@ -214,7 +214,7 @@ function cdMode(which, mode, quiet) {
   if (which === 'id') {
     cd.idOwn = own;
     input.value = own ? '' : (cd.id || '…');
-    input.placeholder = own ? 'e.g. ' + (cd.id || '2031005') : '';
+    input.placeholder = '';
   } else {
     cd.pwOwn = own;
     accEl('cd-pw-new').hidden = own;

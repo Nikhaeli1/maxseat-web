@@ -71,7 +71,7 @@
     {% set total_max = seated + standing %}
     {% set pct      = (puv.passengers / total_max * 100)|int if total_max > 0 else 0 %}
     {% set overload = puv.passengers > total_max %}
-    {% set hot      = puv.temp >= 37.5 %}
+    {% set hot      = puv.temp >= HOT_C %}
     {% set pending_cap = puv.get('pending_capacity') %}
     <div class="puv-card">
 
@@ -175,8 +175,12 @@
         <div style="margin-bottom:8px;">
           <span class="badge-pending-ltfrb"><i class="fa-solid fa-clock"></i> Pending LTFRB Approval · {{ pending_cap.seated }} seated + {{ pending_cap.standing }} standing = {{ pending_cap.total }} total</span>
         </div>
+        {% elif puv.get('seat_note') %}
+        <div style="margin-bottom:8px;font-size:12px;color:var(--danger-ink);font-weight:600;">
+          <i class="fa-solid fa-circle-xmark"></i> LTFRB did not approve the last setup: {{ puv.seat_note }}
+        </div>
         {% endif %}
-        <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px;">Approved: <strong>{{ seated }} seated + {{ standing }} standing = {{ total_max }} total</strong></div>
+        <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px;">{{ 'In use (waiting for LTFRB check)' if puv.get('seat_status') in ('pending', 'rejected') else 'Approved' }}: <strong>{{ seated }} seated + {{ standing }} standing = {{ total_max }} total</strong></div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
           <div>
             <label class="form-label">Seated capacity</label>
@@ -253,19 +257,19 @@
     <div class="av-grid-2">
       <div class="form-group" style="margin-bottom:0;">
         <label class="form-label">Plate number <span style="color:var(--danger-ink);">*</span></label>
-        <input id="av-plate" type="text" class="form-control" placeholder="e.g. KVR-102">
+        <input id="av-plate" type="text" class="form-control">
       </div>
       <div class="form-group" style="margin-bottom:0;">
         <label class="form-label">Company / operator <span style="color:var(--danger-ink);">*</span></label>
-        <input id="av-company" type="text" class="form-control" placeholder="e.g. OROTSCO">
+        <input id="av-company" type="text" class="form-control">
       </div>
       <div class="form-group" style="margin-bottom:0;">
         <label class="form-label">Route</label>
-        <input id="av-route" type="text" class="form-control" placeholder="e.g. Bugo–Igpit">
+        <input id="av-route" type="text" class="form-control">
       </div>
       <div class="form-group" style="margin-bottom:0;">
         <label class="form-label">Schedule</label>
-        <input id="av-schedule" type="text" class="form-control" placeholder="e.g. 06:00 AM – 08:00 PM">
+        <input id="av-schedule" type="text" class="form-control">
       </div>
     </div>
   </div>
@@ -300,15 +304,15 @@
       </div>
       <div class="form-group" style="margin-bottom:0;">
         <label class="form-label">Year model</label>
-        <input id="av-year" type="number" class="form-control" placeholder="e.g. 2022" min="1990" max="2030">
+        <input id="av-year" type="number" class="form-control" min="1990" max="2030">
       </div>
       <div class="form-group" style="margin-bottom:0;">
         <label class="form-label">Chassis / body number</label>
-        <input id="av-chassis" type="text" class="form-control" placeholder="e.g. MHFJNK4P5NK123456">
+        <input id="av-chassis" type="text" class="form-control">
       </div>
       <div class="form-group" style="margin-bottom:0;">
         <label class="form-label">Franchise number</label>
-        <input id="av-franchise" type="text" class="form-control" placeholder="e.g. FR-2024-00123">
+        <input id="av-franchise" type="text" class="form-control">
       </div>
       <div class="form-group" style="margin-bottom:0;">
         <label class="form-label">Color coding</label>

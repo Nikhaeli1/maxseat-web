@@ -1,18 +1,20 @@
 {% extends "layout.html" %}
 {% block content %}
+{% from "_easy.html" import easy_styles with context %}
+{{ easy_styles() }}
 <div class="page-header">
-    <h1 class="page-title">Intercept &amp; Apprehension Log</h1>
-    <p class="page-subtitle">Historical record of triggered network violations and enforcement responses.</p>
+    <h1 class="page-title">Active violations</h1>
+    <p class="page-subtitle">Vehicles breaking a rule right now.{% if role == 'ltfrb' %} Send a field officer from here, or see every order on Dispatch orders.{% endif %}</p>
 </div>
 
 <div class="table-wrap">
     <table>
         <thead>
             <tr>
-                <th>Target Entity</th>
-                <th>Infraction Type</th>
-                <th>GNSS Coordinate</th>
-                <th>Protocol Command</th>
+                <th>Vehicle</th>
+                <th>Violation</th>
+                <th>Location</th>
+                <th>{{ 'Dispatch' if role == 'ltfrb' else 'Status' }}</th>
             </tr>
         </thead>
         <tbody data-live="intercept-rows">
@@ -28,7 +30,7 @@
                         <i class="fa-solid fa-scale-unbalanced"></i> Capacity Exceeded (<span data-puv="{{ p.id }}" data-f="passengers">{{ p.passengers }}</span>/{{ p.capacity }})
                     </span>
                     {% endif %}
-                    {% if p.temp >= 37.5 %}
+                    {% if p.temp >= HOT_C %}
                     <span class="badge badge-yellow" style="margin-top:4px;">
                         <i class="fa-solid fa-thermometer-half"></i> Thermal Alert (<span data-puv="{{ p.id }}" data-f="temp">{{ p.temp }}</span>°C)
                     </span>
@@ -41,10 +43,18 @@
                     </div>
                 </td>
                 <td>
-                    <button onclick="popAlert('Dispatch Initiated', 'Dispatching response unit to {{ p.loc_name }}', 'success')"
+                    {% if p.dispatch and p.dispatch.id %}
+                    <span class="badge badge-yellow"><i class="fa-solid fa-paper-plane"></i> Order sent</span>
+                    <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">To {{ p.dispatch.officer_name }} · {{ p.dispatch.at | when_text }}</div>
+                    {% elif role == 'ltfrb' %}
+                    {% set why = (['Overloaded: ' ~ p.passengers ~ '/' ~ p.capacity ~ ' passengers'] if p.passengers > p.capacity else []) + (['Too hot: ' ~ p.temp ~ '°C'] if p.temp >= HOT_C else []) %}
+                    <button type="button" onclick="sendOfficer({{ p.id }}, {{ p.plate|js }}, {{ why|join(' · ')|js }})"
                             class="btn btn-danger" style="padding:9px 16px;">
-                        <i class="fa-solid fa-location-crosshairs"></i> Dispatch Unit
+                        <i class="fa-solid fa-location-crosshairs"></i> Send officer
                     </button>
+                    {% else %}
+                    <span class="badge badge-gray">No order yet</span>
+                    {% endif %}
                 </td>
             </tr>
             {% else %}
@@ -61,4 +71,8 @@
         </tbody>
     </table>
 </div>
+{% if role == 'ltfrb' %}
+<script>window.MS_OFFICERS = {{ officers | tojson }};</script>
+<script src="{{ url_for('static', path='js/dispatch.js') }}?v={{ ASSET_V }}"></script>
+{% endif %}
 {% endblock %}

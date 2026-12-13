@@ -62,7 +62,7 @@
 <div data-live="coop-viol-live">
     {% set violators = [] %}
     {% for puv in puvs %}
-    {% if puv.passengers > puv.capacity or puv.temp >= 37.5 %}
+    {% if puv.passengers > puv.capacity or puv.temp >= HOT_C %}
     <div class="alert-card">
         <div class="alert-icon {{ 'danger' if puv.passengers > puv.capacity else 'warning' }}">
             <i class="fa-solid {{ 'fa-triangle-exclamation' if puv.passengers > puv.capacity else 'fa-thermometer-half' }}"></i>
@@ -76,7 +76,7 @@
             <div style="font-size:13px;font-weight:800;color:var(--danger-ink);"><span data-puv="{{ puv.id }}" data-f="passengers">{{ puv.passengers }}</span>/{{ puv.capacity }} pax</div>
             <div style="font-size:11px;color:var(--text-muted);">OVERLOADED</div>
             {% endif %}
-            {% if puv.temp >= 37.5 %}
+            {% if puv.temp >= HOT_C %}
             <div style="font-size:13px;font-weight:800;color:var(--warn-ink);"><span data-puv="{{ puv.id }}" data-f="temp">{{ puv.temp }}</span>°C</div>
             <div style="font-size:11px;color:var(--text-muted);">THERMAL ALERT</div>
             {% endif %}

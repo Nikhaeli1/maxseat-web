@@ -27,7 +27,7 @@
 </h3>
 <div data-live="enf-queue" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:18px;">
     {% for puv in puvs %}
-    {% set is_danger = puv.passengers > puv.capacity or puv.temp >= 37.5 %}
+    {% set is_danger = puv.passengers > puv.capacity or puv.temp >= HOT_C %}
     <div class="card" style="padding:22px;margin-bottom:0;border-left:4px solid {{ 'var(--mango)' if is_danger else 'var(--ok)' }};">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px;">
             <div>
@@ -47,7 +47,7 @@
             </div>
             <div>
                 <strong>Cabin Temp:</strong> <span data-puv="{{ puv.id }}" data-f="temp">{{ puv.temp }}</span>°C
-                {% if puv.temp >= 37.5 %}
+                {% if puv.temp >= HOT_C %}
                 <span style="color:var(--warn-ink);font-weight:700;"> · Overheating</span>
                 {% endif %}
             </div>

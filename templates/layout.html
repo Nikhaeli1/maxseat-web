@@ -366,14 +366,6 @@
         </a>
 
         {% if role == 'admin' %}
-        <span class="nav-section">Fleet</span>
-        <a href="/fleet" onclick="showLoader('Loading...')" class="nav-link {{ 'active' if request.url.path == '/fleet' }}">
-            <i class="fa-solid fa-bus"></i> Vehicles
-        </a>
-        <a href="/passenger_reports" onclick="showLoader('Loading...')" class="nav-link {{ 'active' if request.url.path == '/passenger_reports' }}">
-            <i class="fa-solid fa-bullhorn"></i> Passenger reports
-            {% if new_reports %}<span class="nav-count" title="{{ new_reports }} new">{{ new_reports }}</span>{% endif %}
-        </a>
         <span class="nav-section">Administration</span>
         <a href="/user_management" onclick="showLoader('Loading...')" class="nav-link {{ 'active' if request.url.path == '/user_management' }}">
             <i class="fa-solid fa-users-gear"></i> Users &amp; accounts
@@ -381,11 +373,15 @@
         <a href="/audit_logs" onclick="showLoader('Loading...')" class="nav-link {{ 'active' if request.url.path == '/audit_logs' }}">
             <i class="fa-solid fa-file-invoice"></i> Activity log
         </a>
-        <a href="/records" onclick="showLoader('Loading...')" class="nav-link {{ 'active' if request.url.path == '/records' }}">
-            <i class="fa-solid fa-database"></i> Records
+        <span class="nav-section">Monitoring</span>
+        <a href="/fleet" onclick="showLoader('Loading...')" class="nav-link {{ 'active' if request.url.path == '/fleet' }}">
+            <i class="fa-solid fa-bus"></i> Vehicles
         </a>
-        <a href="/admin_reports" onclick="showLoader('Loading...')" class="nav-link {{ 'active' if request.url.path == '/admin_reports' }}">
-            <i class="fa-solid fa-chart-bar"></i> Reports
+        <a href="/admin/dispatch" onclick="showLoader('Loading...')" class="nav-link {{ 'active' if request.url.path in ('/admin/dispatch', '/admin/enforcement') }}">
+            <i class="fa-solid fa-location-crosshairs"></i> Dispatch &amp; enforcement
+        </a>
+        <a href="/admin/reports" onclick="showLoader('Loading...')" class="nav-link {{ 'active' if request.url.path == '/admin/reports' }}">
+            <i class="fa-solid fa-chart-bar"></i> Global reports
         </a>
 
         {% elif role == 'ltfrb' %}
@@ -393,29 +389,26 @@
         <a href="/intercepts" onclick="showLoader('Loading...')" class="nav-link {{ 'active' if request.url.path == '/intercepts' }}">
             <i class="fa-solid fa-triangle-exclamation"></i> Active violations
         </a>
+        <a href="/dispatch_orders" onclick="showLoader('Loading...')" class="nav-link {{ 'active' if request.url.path == '/dispatch_orders' }}">
+            <i class="fa-solid fa-location-crosshairs"></i> Dispatch orders
+        </a>
         <a href="/passenger_reports" onclick="showLoader('Loading...')" class="nav-link {{ 'active' if request.url.path == '/passenger_reports' }}">
             <i class="fa-solid fa-bullhorn"></i> Passenger reports
             {% if new_reports %}<span class="nav-count" title="{{ new_reports }} new">{{ new_reports }}</span>{% endif %}
         </a>
-        <a href="/dispatch_orders" onclick="showLoader('Loading...')" class="nav-link {{ 'active' if request.url.path == '/dispatch_orders' }}">
-            <i class="fa-solid fa-location-crosshairs"></i> Dispatch
-        </a>
-        <a href="/interception_status" onclick="showLoader('Loading...')" class="nav-link {{ 'active' if request.url.path == '/interception_status' }}">
-            <i class="fa-solid fa-clipboard-check"></i> Interception report
-        </a>
         <span class="nav-section">Records</span>
-        <a href="/citations" onclick="showLoader('Loading...')" class="nav-link {{ 'active' if request.url.path == '/citations' }}">
-            <i class="fa-solid fa-ticket"></i> Citations
-        </a>
         <a href="/records" onclick="showLoader('Loading...')" class="nav-link {{ 'active' if request.url.path == '/records' }}">
-            <i class="fa-solid fa-database"></i> Records
+            <i class="fa-solid fa-database"></i> Violation records
+        </a>
+        <a href="/citations" onclick="showLoader('Loading...')" class="nav-link {{ 'active' if request.url.path == '/citations' }}">
+            <i class="fa-solid fa-ticket"></i> Enforcement actions
+        </a>
+        <span class="nav-section">Approvals &amp; reports</span>
+        <a href="/ltfrb/seating" onclick="showLoader('Loading...')" class="nav-link {{ 'active' if request.url.path == '/ltfrb/seating' }}">
+            <i class="fa-solid fa-chair"></i> Seat approvals
         </a>
         <a href="/reports" onclick="showLoader('Loading...')" class="nav-link {{ 'active' if request.url.path == '/reports' }}">
-            <i class="fa-solid fa-chart-bar"></i> Reports
-        </a>
-        <span class="nav-section">People</span>
-        <a href="/ltfrb/enforcers" onclick="showLoader('Loading...')" class="nav-link {{ 'active' if request.url.path == '/ltfrb/enforcers' }}">
-            <i class="fa-solid fa-user-shield"></i> Enforcer accounts
+            <i class="fa-solid fa-chart-bar"></i> Regulatory reports
         </a>
 
         {% elif role == 'cooperative' %}
@@ -446,6 +439,11 @@
         {% endif %}
 
         <span class="nav-section">Account</span>
+        {% if role in ('admin', 'ltfrb', 'cooperative') %}
+        <a href="/help" onclick="showLoader('Loading...')" class="nav-link {{ 'active' if request.url.path == '/help' }}">
+            <i class="fa-solid fa-circle-question"></i> How to use
+        </a>
+        {% endif %}
         <a href="/settings" onclick="showLoader('Loading...')" class="nav-link {{ 'active' if request.url.path == '/settings' }}">
             <i class="fa-solid fa-gear"></i> Settings
         </a>
@@ -465,7 +463,7 @@
         <header class="top-nav">
             <div class="top-nav-left">
                 <button type="button" class="nav-toggle" aria-label="Open menu" onclick="document.body.classList.toggle('nav-open')"><i class="fa-solid fa-bars"></i></button>
-                <span id="ws-status" data-state="connected"><span class="status-dot"></span><span class="ws-status-text">Live tracking on</span></span>
+                <span id="ws-status" data-state="connected" data-on-label="{{ 'Live updates on' if role == 'admin' else 'Live tracking on' }}"><span class="status-dot"></span><span class="ws-status-text">{{ 'Live updates on' if role == 'admin' else 'Live tracking on' }}</span></span>
                 <span class="top-nav-clock" style="display:inline-flex;align-items:center;">
                     <span style="margin:0 10px;color:var(--border-color)">|</span>
                     <i class="fa-regular fa-clock" style="margin-right:4px;"></i>

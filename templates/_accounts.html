@@ -178,11 +178,11 @@
   </div>
   <div class="cd-field">
     <label class="cd-label" for="cd-first">First name{% if names_optional %} <span class="cd-opt">(optional)</span>{% endif %}</label>
-    <input id="cd-first" type="text" placeholder="{{ first_ph }}" autocomplete="off">
+    <input id="cd-first" type="text" autocomplete="off">
   </div>
   <div class="cd-field">
     <label class="cd-label" for="cd-last">Last name{% if names_optional %} <span class="cd-opt">(optional)</span>{% endif %}</label>
-    <input id="cd-last" type="text" placeholder="{{ last_ph }}" autocomplete="off">
+    <input id="cd-last" type="text" autocomplete="off">
   </div>
 </div>
 {%- endmacro %}
@@ -191,12 +191,12 @@
 {% macro mobile_email(email_ph, email_optional) -%}
 <div class="cd-field">
   <label class="cd-label" for="cd-mobile">Mobile number</label>
-  <input id="cd-mobile" type="tel" inputmode="tel" placeholder="0917 123 4567" autocomplete="off">
+  <input id="cd-mobile" type="tel" inputmode="tel" autocomplete="off">
   <span class="cd-note">We text the login here.</span>
 </div>
 <div class="cd-field">
   <label class="cd-label" for="cd-email">Email{% if email_optional %} (optional){% endif %}</label>
-  <input id="cd-email" type="email" placeholder="{{ email_ph }}" autocomplete="off">
+  <input id="cd-email" type="email" autocomplete="off">
   <span class="cd-note">{{ 'If they have one, we email it too.' if email_optional else 'We email it too.' }}</span>
 </div>
 {%- endmacro %}

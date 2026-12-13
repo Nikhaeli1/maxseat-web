@@ -1,0 +1,289 @@
+{% extends "layout.html" %}
+{% block content %}
+{# One Reports page for the LTFRB (regulatory reports), cooperatives, and the system admin (global reports). The report itself is built on the
+   server (reports.py): this page asks for it as data to preview, and the download buttons get the
+   very same report as a PDF or CSV file. #}
+<style>
+  .rp-steps { display:flex; gap:10px; flex-wrap:wrap; margin:-10px 0 20px; font-size:12.5px; font-weight:700; color:var(--text-muted); }
+  .rp-steps span { display:inline-flex; align-items:center; gap:7px; }
+  .rp-steps b { width:22px; height:22px; border-radius:50%; background:var(--primary); color:var(--on-primary); display:inline-flex; align-items:center; justify-content:center; font-size:11.5px; }
+
+  .rp-section-title { font-size:13px; font-weight:800; text-transform:uppercase; letter-spacing:.7px; color:var(--text-muted); margin:0 0 10px; }
+  .rp-kinds { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:12px; margin-bottom:22px; }
+  .rp-kind { text-align:left; background:var(--card-bg); border:1.5px solid var(--border-color); border-radius:var(--radius); padding:14px 16px; cursor:pointer; font-family:inherit; color:var(--text-main); display:flex; gap:12px; align-items:flex-start; transition:border-color .15s, box-shadow .15s, transform .15s; }
+  .rp-kind:hover { border-color:var(--accent-ink); transform:translateY(-1px); }
+  .rp-kind[aria-pressed="true"] { border-color:var(--accent-ink); box-shadow:0 0 0 3px var(--primary-glow); background:var(--hover-bg); }
+  .rp-kind i { width:36px; height:36px; border-radius:10px; background:var(--hover-bg); color:var(--accent-ink); display:flex; align-items:center; justify-content:center; flex-shrink:0; font-size:15px; }
+  .rp-kind[aria-pressed="true"] i { background:var(--primary); color:var(--on-primary); }
+  .rp-kind-name { font-size:14px; font-weight:800; }
+  .rp-kind-desc { font-size:12px; color:var(--text-muted); margin-top:3px; line-height:1.4; }
+
+  .rp-options { display:flex; flex-wrap:wrap; gap:16px 22px; align-items:flex-end; }
+  .rp-field label { display:block; font-size:12px; font-weight:700; color:var(--text-muted); margin-bottom:6px; }
+  .rp-field select, .rp-field input { padding:9px 12px; border-radius:var(--radius-sm); border:1.5px solid var(--border-color); background:var(--card-bg); color:var(--text-main); font-family:inherit; font-size:13.5px; min-width:170px; }
+  .rp-chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .rp-chip { padding:8px 12px; border-radius:99px; border:1.5px solid var(--border-color); background:var(--card-bg); color:var(--text-main); font-family:inherit; font-size:12.5px; font-weight:700; cursor:pointer; }
+  .rp-chip[aria-pressed="true"] { background:var(--text-main); color:var(--card-bg); border-color:var(--text-main); }
+  .rp-custom { display:none; gap:10px; align-items:flex-end; }
+  .rp-custom.on { display:flex; }
+  .rp-actions { display:flex; gap:10px; flex-wrap:wrap; margin-left:auto; }
+
+  .rp-doc-head { display:flex; justify-content:space-between; gap:16px; flex-wrap:wrap; padding-bottom:14px; border-bottom:1px solid var(--border-color); margin-bottom:16px; }
+  .rp-doc-title { font-size:20px; font-weight:800; }
+  .rp-doc-meta { font-size:13px; color:var(--text-muted); margin-top:3px; }
+  .rp-tags { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+  .rp-tag { font-size:11.5px; font-weight:700; padding:4px 10px; border-radius:99px; background:var(--hover-bg); border:1px solid var(--border-color); }
+  .rp-desc { font-size:13px; color:var(--text-muted); margin:-4px 0 16px; }
+
+  .rp-cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:12px; margin-bottom:20px; }
+  .rp-card { background:var(--hover-bg); border:1px solid var(--border-color); border-radius:var(--radius-sm); padding:14px 16px; border-left:4px solid var(--accent-ink); }
+  .rp-card-label { font-size:10.5px; font-weight:800; text-transform:uppercase; letter-spacing:.7px; color:var(--text-muted); }
+  .rp-card-value { font-size:24px; font-weight:800; margin-top:2px; font-variant-numeric:tabular-nums; }
+  .rp-card-sub { font-size:12px; color:var(--text-muted); margin-top:2px; }
+
+  .rp-chart-title { font-size:14px; font-weight:800; margin-bottom:8px; }
+  .rp-chart { display:flex; align-items:flex-end; gap:4px; height:160px; padding:18px 2px 0; border-bottom:2px solid var(--text-main); margin-bottom:6px; }
+  .rp-bar-col { flex:1; min-width:0; height:100%; display:flex; flex-direction:column; justify-content:flex-end; align-items:center; position:relative; }
+  .rp-bar { width:70%; max-width:42px; background:var(--accent-ink); border-radius:5px 5px 0 0; min-height:2px; }
+  .rp-bar.zero { background:var(--border-color); }
+  .rp-bar-val { font-size:10.5px; font-weight:800; margin-bottom:3px; font-variant-numeric:tabular-nums; }
+  .rp-chart-labels { display:flex; gap:4px; margin-bottom:22px; padding:0 2px; }
+  .rp-chart-labels span { flex:1; min-width:0; text-align:center; font-size:10.5px; color:var(--text-muted); font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+
+  .rp-table-wrap { overflow-x:auto; border:1px solid var(--border-color); border-radius:var(--radius-sm); }
+  .rp-table-wrap table { width:100%; border-collapse:collapse; font-size:13px; }
+  .rp-table-wrap th { position:sticky; top:0; background:var(--accent-ink); color:#fff; text-align:left; padding:10px 12px; font-size:12px; font-weight:700; white-space:nowrap; }
+  .rp-table-wrap td { padding:9px 12px; border-top:1px solid var(--border-color); vertical-align:top; }
+  .rp-table-wrap tr:nth-child(even) td { background:var(--hover-bg); }
+  .rp-table-wrap .r { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .rp-note { font-size:12.5px; color:var(--text-muted); margin-top:10px; display:flex; gap:8px; }
+  .rp-more { font-size:12.5px; color:var(--text-muted); padding:10px 2px; }
+  #rp-preview.loading { opacity:.55; pointer-events:none; transition:opacity .15s; }
+  @media (max-width: 720px) { .rp-actions { margin-left:0; width:100%; } .rp-actions .btn { flex:1; justify-content:center; } }
+</style>
+
+<div class="page-row" style="margin-bottom:14px;">
+  <div>
+    <h1 class="page-title">{{ {'admin': 'Global reports', 'ltfrb': 'Regulatory reports'}.get(role, 'Reports') }}</h1>
+    <p class="page-subtitle">
+      {% if role == 'cooperative' %}Reports about your vehicles and drivers{% else %}Reports on every operator and vehicle{% endif %}.
+      Pick a report, choose the dates, then download it as a PDF or a spreadsheet (CSV).
+    </p>
+  </div>
+  <span class="badge badge-blue" style="padding:8px 14px;font-size:12.5px;"><i class="fa-solid fa-building"></i> {{ org }}</span>
+</div>
+
+<div class="rp-steps" aria-hidden="true">
+  <span><b>1</b> Choose a report</span>
+  <span><b>2</b> Set the dates and filters</span>
+  <span><b>3</b> Check the preview, then download</span>
+</div>
+
+<div class="rp-section-title">1 · Choose a report</div>
+{% set icons = {'summary':'fa-chart-pie','citations':'fa-ticket','overload':'fa-users','thermal':'fa-temperature-high','passenger':'fa-bullhorn','fleet':'fa-bus','repeat':'fa-repeat','operators':'fa-building','enforcers':'fa-user-shield','drivers':'fa-id-card'} %}
+<div class="rp-kinds" role="group" aria-label="Report type">
+  {% for key, k in kinds.items() %}
+  <button type="button" class="rp-kind" data-kind="{{ key }}" aria-pressed="false">
+    <i class="fa-solid {{ icons.get(key, 'fa-file') }}"></i>
+    <span><span class="rp-kind-name">{{ k.title }}</span><span class="rp-kind-desc" style="display:block;">{{ k.description }}</span></span>
+  </button>
+  {% endfor %}
+</div>
+
+<div class="rp-section-title">2 · Dates and filters</div>
+<div class="card" style="padding:18px 20px;">
+  <div class="rp-options">
+    <div class="rp-field" id="f-dates">
+      <label>Dates</label>
+      <div class="rp-chips" role="group" aria-label="Dates">
+        <button type="button" class="rp-chip" data-range="today">Today</button>
+        <button type="button" class="rp-chip" data-range="7d">Last 7 days</button>
+        <button type="button" class="rp-chip" data-range="30d">Last 30 days</button>
+        <button type="button" class="rp-chip" data-range="this_month">This month</button>
+        <button type="button" class="rp-chip" data-range="last_month">Last month</button>
+        <button type="button" class="rp-chip" data-range="this_year">This year</button>
+        <button type="button" class="rp-chip" data-range="all">All time</button>
+        <button type="button" class="rp-chip" data-range="custom">Pick dates…</button>
+      </div>
+    </div>
+    <div class="rp-custom" id="f-custom">
+      <div class="rp-field"><label for="f-from">From</label><input type="date" id="f-from" value="{{ month_ago }}" max="{{ today }}"></div>
+      <div class="rp-field"><label for="f-to">To</label><input type="date" id="f-to" value="{{ today }}" max="{{ today }}"></div>
+    </div>
+    <div class="rp-field" id="f-dates-none" style="display:none;">
+      <label>Dates</label>
+      <div style="font-size:13px;font-weight:600;padding:9px 0;">Shows things as they are right now</div>
+    </div>
+
+    <div class="rp-field" data-filter="plate">
+      <label for="f-plate">Vehicle</label>
+      <select id="f-plate" data-param="plate">
+        <option value="">All vehicles</option>
+        {% for pl in plates %}<option value="{{ pl }}">{{ pl }}</option>{% endfor %}
+      </select>
+    </div>
+    {% if role in ('ltfrb', 'admin') %}
+    <div class="rp-field" data-filter="company">
+      <label for="f-company">Operator</label>
+      <select id="f-company" data-param="company">
+        <option value="">All operators</option>
+        {% for co in companies %}<option value="{{ co }}">{{ co }}</option>{% endfor %}
+      </select>
+    </div>
+    {% endif %}
+    {% for key, ch in choices.items() %}
+    <div class="rp-field" data-filter="{{ key }}">
+      <label for="f-{{ key }}">{{ ch.label }}</label>
+      <select id="f-{{ key }}" data-param="{{ key }}">
+        {% for val, label in ch.options.items() %}<option value="{{ val }}">{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    {% endfor %}
+
+    <div class="rp-actions">
+      <a class="btn btn-primary" id="dl-pdf" href="#" download><i class="fa-solid fa-file-pdf"></i> Download PDF</a>
+      <a class="btn btn-outline" id="dl-csv" href="#" download><i class="fa-solid fa-file-csv"></i> Download CSV</a>
+    </div>
+  </div>
+</div>
+
+<div class="rp-section-title">3 · Preview</div>
+<div class="card" id="rp-preview" aria-live="polite">
+  <div class="empty-state" style="padding:40px 10px;"><i class="fa-solid fa-spinner fa-spin"></i><h3>Making your report…</h3></div>
+</div>
+
+<script>
+(function () {
+  var KINDS = {{ kinds | tojson }};
+  var state = { type: {{ start_kind | tojson }}, range: '30d', from: '', to: '' };
+  var fromQuery = new URLSearchParams(location.search);
+  if (!KINDS[state.type]) state.type = 'summary';
+  ['range', 'from', 'to'].forEach(function (k) { if (fromQuery.get(k)) state[k] = fromQuery.get(k); });
+  document.querySelectorAll('[data-param]').forEach(function (el) {
+    var v = fromQuery.get(el.dataset.param);
+    if (v !== null && Array.prototype.some.call(el.options, function (o) { return o.value === v; })) el.value = v;
+  });
+  if (fromQuery.get('from')) document.getElementById('f-from').value = fromQuery.get('from');
+  if (fromQuery.get('to'))   document.getElementById('f-to').value   = fromQuery.get('to');
+
+  function params() {
+    var q = new URLSearchParams();
+    q.set('type', state.type);
+    var spec = KINDS[state.type];
+    if (spec.dates) {
+      q.set('range', state.range);
+      if (state.range === 'custom') {
+        q.set('from', document.getElementById('f-from').value);
+        q.set('to', document.getElementById('f-to').value);
+      }
+    }
+    document.querySelectorAll('[data-param]').forEach(function (el) {
+      if (spec.filters.indexOf(el.dataset.param) >= 0 && el.value) q.set(el.dataset.param, el.value);
+    });
+    return q;
+  }
+
+  function syncControls() {
+    var spec = KINDS[state.type];
+    document.querySelectorAll('.rp-kind').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.kind === state.type); });
+    document.querySelectorAll('.rp-chip').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.range === state.range); });
+    document.getElementById('f-dates').style.display = spec.dates ? '' : 'none';
+    document.getElementById('f-dates-none').style.display = spec.dates ? 'none' : '';
+    document.getElementById('f-custom').classList.toggle('on', spec.dates && state.range === 'custom');
+    document.querySelectorAll('[data-filter]').forEach(function (el) {
+      el.style.display = spec.filters.indexOf(el.dataset.filter) >= 0 ? '' : 'none';
+    });
+  }
+
+  var timer = null, seq = 0;
+  function refresh() {
+    syncControls();
+    var q = params();
+    history.replaceState(null, '', location.pathname + '?' + q.toString());   // the address can be bookmarked or shared
+    document.getElementById('dl-pdf').href = '/reports/download?format=pdf&' + q.toString();
+    document.getElementById('dl-csv').href = '/reports/download?format=csv&' + q.toString();
+    clearTimeout(timer);
+    timer = setTimeout(function () { load(q); }, 150);
+  }
+
+  async function load(q) {
+    var box = document.getElementById('rp-preview');
+    var mine = ++seq;
+    box.classList.add('loading');
+    try {
+      var res = await fetch('/api/reports?' + q.toString(), { credentials: 'same-origin', cache: 'no-store' });
+      var data = await res.json();
+      if (mine !== seq) return;                     // a newer choice is already loading
+      if (!res.ok || data.error) throw new Error(data.error || 'error');
+      box.innerHTML = render(data);
+    } catch (e) {
+      if (mine !== seq) return;
+      box.innerHTML = '<div class="empty-state" style="padding:36px 10px;"><i class="fa-solid fa-triangle-exclamation"></i>'
+        + '<h3>The preview couldn\'t load</h3><p>' + esc(e.message && e.message !== 'error' ? e.message : 'Check your connection and try again.') + '</p>'
+        + '<button class="btn btn-outline" style="margin-top:12px;" onclick="location.reload()">Try again</button></div>';
+    } finally {
+      if (mine === seq) box.classList.remove('loading');
+    }
+  }
+
+  function render(r) {
+    var h = '<div class="rp-doc-head"><div><div class="rp-doc-title">' + esc(r.title) + '</div>'
+      + '<div class="rp-doc-meta">' + esc(r.period) + (r.scope ? ' · ' + esc(r.scope) : '') + '</div>';
+    if (r.filters.length) {
+      h += '<div class="rp-tags">' + r.filters.map(function (f) { return '<span class="rp-tag">' + esc(f) + '</span>'; }).join('') + '</div>';
+    }
+    h += '</div><div class="rp-doc-meta">Made ' + esc(r.generated) + '</div></div>';
+    h += '<p class="rp-desc">' + esc(r.description) + '</p>';
+    if (r.cards.length) {
+      h += '<div class="rp-cards">' + r.cards.map(function (c) {
+        return '<div class="rp-card"><div class="rp-card-label">' + esc(c.label) + '</div><div class="rp-card-value">' + esc(c.value)
+          + '</div><div class="rp-card-sub">' + esc(c.sub || '') + '</div></div>';
+      }).join('') + '</div>';
+    }
+    var ch = r.chart;
+    if (ch && ch.values.length && ch.values.some(function (v) { return v > 0; })) {
+      var max = Math.max.apply(null, ch.values) || 1, n = ch.values.length, every = Math.max(1, Math.ceil(n / 10));
+      h += '<div class="rp-chart-title">' + esc(ch.title) + '</div><div class="rp-chart" role="img" aria-label="' + esc(ch.title) + '">';
+      ch.values.forEach(function (v, i) {
+        h += '<div class="rp-bar-col" title="' + esc(ch.labels[i]) + ': ' + v + '">' + (v && n <= 31 ? '<div class="rp-bar-val">' + v + '</div>' : '')
+          + '<div class="rp-bar' + (v ? '' : ' zero') + '" style="height:' + (v ? Math.max(2, v / max * 100) : 1) + '%"></div></div>';
+      });
+      h += '</div><div class="rp-chart-labels">';
+      for (var i = 0; i < n; i += every) {        // each label gets the width of its group of bars
+        var span = Math.min(every, n - i);
+        h += '<span style="flex:' + span + ' 1 0;text-align:' + (every > 1 ? 'left' : 'center') + ';">' + esc(ch.labels[i]) + '</span>';
+      }
+      h += '</div>';
+    }
+    if (r.rows.length) {
+      var shown = r.rows.slice(0, 200);
+      h += '<div class="rp-table-wrap"><table><thead><tr>' + r.columns.map(function (c) {
+        return '<th' + (c.align === 'R' ? ' class="r"' : '') + '>' + esc(c.label) + '</th>';
+      }).join('') + '</tr></thead><tbody>';
+      shown.forEach(function (row) {
+        h += '<tr>' + r.columns.map(function (c) { return '<td' + (c.align === 'R' ? ' class="r"' : '') + '>' + esc(row[c.key]) + '</td>'; }).join('') + '</tr>';
+      });
+      h += '</tbody></table></div>';
+      if (r.rows.length > shown.length) h += '<div class="rp-more">Showing the first ' + shown.length + ' of ' + r.rows.length + ' rows. The PDF and CSV have all of them.</div>';
+    }
+    r.notes.forEach(function (n) { h += '<div class="rp-note"><i class="fa-solid fa-circle-info" style="margin-top:2px;"></i><span>' + esc(n) + '</span></div>'; });
+    return h;
+  }
+
+  document.querySelectorAll('.rp-kind').forEach(function (b) {
+    b.addEventListener('click', function () { state.type = b.dataset.kind; refresh(); });
+  });
+  document.querySelectorAll('.rp-chip').forEach(function (b) {
+    b.addEventListener('click', function () { state.range = b.dataset.range; refresh(); });
+  });
+  document.querySelectorAll('[data-param], #f-from, #f-to').forEach(function (el) { el.addEventListener('change', refresh); });
+  ['dl-pdf', 'dl-csv'].forEach(function (id) {
+    document.getElementById(id).addEventListener('click', function () {
+      if (window.Swal) Swal.fire({ toast: true, position: 'top-end', icon: 'success', timer: 2600, showConfirmButton: false,
+        title: 'Your ' + (id === 'dl-pdf' ? 'PDF' : 'CSV') + ' is downloading', background: 'var(--card-bg)', color: 'var(--text-main)' });
+    });
+  });
+  refresh();
+})();
+</script>
+{% endblock %}

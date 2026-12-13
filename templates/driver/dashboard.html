@@ -88,6 +88,15 @@
     .driver-avatar { width: 44px; height: 44px; border-radius: 50%; background: var(--primary-glow); color:var(--accent-ink); display: flex; align-items: center; justify-content: center; font-size: 18px; flex-shrink: 0; }
     .driver-name-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; color: var(--text-muted); }
     .driver-name-value { font-size: 17px; font-weight: 800; color: var(--text-main); }
+    .driver-shift { font-size: 14px; font-weight: 600; color: var(--text-muted); margin-top: 3px; display:flex; align-items:center; gap:6px; }
+    .driver-shift[data-state="on"] { color: var(--text-main); }
+    .driver-shift[data-state="on"] i { color: var(--ok); }
+    /* LTFRB dispatch notice (shows while the LTFRB has an open dispatch order for this vehicle) */
+    .dispatch-banner { margin: 14px 24px 0; padding: 14px 18px; border-radius: 16px; background: var(--mango); color: #14211B;
+        display: flex; align-items: center; gap: 14px; font-weight: 800; font-size: 17px; line-height: 1.35; box-shadow: var(--shadow-sm); }
+    .dispatch-banner i { font-size: 26px; }
+    .dispatch-banner small { display:block; font-weight:600; font-size:14.5px; opacity:.9; margin-top:3px; }
+    .dispatch-banner[hidden] { display: none; }
     .toggle-btn { background: none; border: 1.5px solid var(--border-color); color: var(--text-muted); padding: 8px 16px; border-radius: 10px; font-weight: 700; cursor: pointer; font-size: 12px; font-family: inherit; transition: all 0.2s; }
     .toggle-btn:hover { border-color: var(--primary); color:var(--accent-ink); }
 
@@ -204,6 +213,11 @@
     </div>
 
     <!-- BODY -->
+    <div id="dispatch-banner" class="dispatch-banner" role="alert" {{ '' if puv.get('dispatch') else 'hidden' }}>
+        <i class="fa-solid fa-user-shield" aria-hidden="true"></i>
+        <div>LTFRB dispatch notice: a field officer has been sent to check this vehicle.
+            <small id="dispatch-sub">Sent <span id="dispatch-at">{{ (puv.get('dispatch') or {}).get('at') | when_text }}</span>. Please follow the officer's instructions when asked to stop.</small></div>
+    </div>
     <div class="driver-body">
 
         <!-- PASSENGER COUNT PANEL -->
@@ -236,10 +250,10 @@
         <div class="driver-right">
             <!-- CABIN TEMPERATURE -->
             {% set temp = puv.temp %}
-            {% if temp >= 37.5 %}
+            {% if temp >= HOT_C %}
                 {% set temp_class = 'danger' %}
                 {% set temp_label = 'Thermal Alert · Cabin Overheating' %}
-            {% elif temp >= 35.0 %}
+            {% elif temp >= HOT_C - 2.5 %}
                 {% set temp_class = 'warning' %}
                 {% set temp_label = 'Elevated · Monitor Cabin Heat' %}
             {% else %}
@@ -263,7 +277,7 @@
                 </div>
                 <div style="text-align:right;">
                     <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.6px;margin-bottom:4px;">Threshold</div>
-                    <div style="font-size:18px;font-weight:800;color:var(--text-muted);">37.5°C</div>
+                    <div style="font-size:18px;font-weight:800;color:var(--text-muted);">{{ '%g'|format(HOT_C) }}°C</div>
                 </div>
                 </div>
             </div>
@@ -290,6 +304,7 @@
                         <div id="driver-name" class="driver-name-value">
                             {% if puv.show_name %}{{ puv.driver }}{% else %}Protected ID{% endif %}
                         </div>
+                        <div id="shift-info" class="driver-shift" data-state="none"><i class="fa-solid fa-user-clock" aria-hidden="true"></i><span id="shift-text">Checking shift…</span></div>
                     </div>
                 </div>
                 <button onclick="toggleName()" class="toggle-btn">
@@ -302,7 +317,8 @@
 
 <script id="driver-puv-data" type="application/json">{{ {"id": puv.id, "lat": puv.lat, "lng": puv.lng, "has_gps": puv.has_gps, "driver": puv.driver,
     "device_ts": puv.device_ts or none, "server_now": server_now, "device_online_s": device_online_s,
-    "loc_name": puv.get('loc_name'), "speed": puv.get('speed'), "gps_at": puv.get('gps_at'), "gps_ts": puv.get('gps_ts')} | tojson }}</script>
+    "loc_name": puv.get('loc_name'), "speed": puv.get('speed'), "gps_at": puv.get('gps_at'), "gps_ts": puv.get('gps_ts'),
+    "shift_start": puv.get('shift_start'), "dispatch_at": (puv.get('dispatch') or {}).get('at')} | tojson }}</script>
 <script src="{{ url_for('static', path='vendor/leaflet/leaflet.js') }}"></script>
 <script src="{{ url_for('static', path='js/maxseat-map.js') }}?v={{ ASSET_V }}"></script>
 <script>
@@ -340,11 +356,12 @@
         if (changed) { valEl.classList.remove('flash-update'); void valEl.offsetWidth; valEl.classList.add('flash-update'); }
     }
 
+    const HOT = {{ HOT_C }};   // cabin temperature that counts as too hot
     function renderTemp(temp) {
         const t = Number(temp) || 0;
         let cls = 'safe', label = 'Normal · Cabin Temperature OK', border = 'var(--ok)';
-        if (t >= 37.5)      { cls = 'danger';  label = 'Thermal Alert · Cabin Overheating'; border = 'var(--mango)'; }
-        else if (t >= 35.0) { cls = 'warning'; label = 'Elevated · Monitor Cabin Heat';     border = 'var(--mango-soft)'; }
+        if (t >= HOT)       { cls = 'danger';  label = 'Thermal Alert · Cabin Overheating'; border = 'var(--mango)'; }
+        else if (t >= HOT - 2.5) { cls = 'warning'; label = 'Elevated · Monitor Cabin Heat';     border = 'var(--mango-soft)'; }
         document.getElementById('temp-card').style.borderLeft = '4px solid ' + border;
         document.getElementById('temp-icon').className  = 'temp-icon '  + cls;
         const v = document.getElementById('temp-value');
@@ -379,6 +396,30 @@
     renderDevice();
     setInterval(renderDevice, 5000);
 
+    // Shift: from when the counter came on until it stops sending readings
+    let shiftStart = pd.shift_start;
+    function clock(ts) { return new Date(ts * 1000).toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit', hour12: true}); }
+    function length(s) { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h ? h + ' h ' + m + ' min' : m + ' min'; }
+    function renderShift() {
+        const box = document.getElementById('shift-info'), txt = document.getElementById('shift-text');
+        const now = Date.now() / 1000 + clockSkew;
+        if (!shiftStart) { box.dataset.state = 'none'; txt.textContent = 'Your shift starts when the counter comes on'; return; }
+        const online = deviceTs && now - deviceTs <= (pd.device_online_s || 150);
+        if (online) { box.dataset.state = 'on'; txt.textContent = 'On shift since ' + clock(shiftStart) + ' · ' + length(now - shiftStart); }
+        else { box.dataset.state = 'off'; txt.textContent = 'Last shift ' + clock(shiftStart) + ' to ' + clock(deviceTs || shiftStart) + ' · ' + length((deviceTs || shiftStart) - shiftStart); }
+    }
+    renderShift();
+    setInterval(renderShift, 30000);
+
+    // LTFRB dispatch notice
+    function renderDispatch(at) {
+        const b = document.getElementById('dispatch-banner');
+        if (!at) { b.hidden = true; return; }
+        const d = new Date(at);
+        document.getElementById('dispatch-at').textContent = isNaN(d) ? at : d.toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit', hour12: true});
+        b.hidden = false;
+    }
+
     // Where the jeep is now, in words: street / barangay, speed, when the GPS last updated
     const loc = { name: pd.loc_name, speed: pd.speed, at: pd.gps_at, ts: pd.gps_ts, lat: pd.lat, lng: pd.lng, has: pd.has_gps };
     function renderLocation() {
@@ -412,6 +453,9 @@
 
     function applyReading(d) {
         if (d.device_ts) { deviceTs = d.device_ts; renderDevice(); }
+        if ('shift_start' in d) shiftStart = d.shift_start;
+        renderShift();
+        if ('dispatch_at' in d) renderDispatch(d.dispatch_at);
         if (d.gps_ts && d.gps_ts !== loc.ts) {
             Object.assign(loc, { ts: d.gps_ts, at: d.gps_at, lat: d.lat, lng: d.lng, has: MaxSeatMap.hasGps(d) });
         }

@@ -2,12 +2,13 @@ from fastapi import FastAPI, Request, Form, WebSocket, WebSocketDisconnect, Uplo
 import httpx, os, shutil, base64, time, hashlib
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+import reports as report_engine
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 from typing import List
 import json, datetime, secrets, uuid, asyncio, smtplib, ssl, hmac, re
 import html as _html
-from urllib.parse import urlparse
+from urllib.parse import urlparse, quote
 from markupsafe import Markup
 from email.message import EmailMessage
 
@@ -19,6 +20,7 @@ from database import (
     db_append_citation, db_load_citations,
     db_append_complaint, db_load_complaints, db_update_complaint,
     db_save_avatar, db_load_avatar, db_delete_avatar,
+    db_add_records, db_update_record, db_get_record, db_load_records, db_prune_records,
     TokenStore, DB_KIND, DB_URL_SOURCE, DB_ENV_NAMES, db_live_snapshot,
 )
 import database as _database
@@ -148,6 +150,45 @@ templates.env.filters["list_name"] = list_name
 ROLE_LABELS = {"admin": "Administrator", "ltfrb": "LTFRB", "enforcer": "Enforcer",
                "cooperative": "Cooperative", "driver": "Driver", "passenger": "Passenger"}
 templates.env.globals["ROLE_LABELS"] = ROLE_LABELS
+
+# Cabin temperature that counts as too hot (one value for the whole site, set in reports.py)
+HOT_C = report_engine.HOT_C
+templates.env.globals["HOT_C"] = HOT_C
+
+# Activity log codes in plain words (the code itself stays in the log and shows on hover)
+EVENT_WORDS = {
+    "SESSION_INITIATED": "Signed in on the website", "MOBILE_LOGIN": "Signed in on the mobile app",
+    "PASSENGER_LOGIN": "Passenger signed in", "PASSENGER_REGISTERED": "Passenger signed up",
+    "PASSWORD_CHANGED": "Changed their password", "PASSWORD_RESET": "Reset a password",
+    "USER_CREATED": "Created an account", "USER_DELETED": "Deleted an account", "ACCOUNT_VIEWED": "Opened an account",
+    "PROFILE_UPDATED": "Updated their profile", "AVATAR_UPDATED": "Changed their profile picture",
+    "PUV_REMOVED": "Removed a vehicle", "CAPACITY_UPDATED": "Changed a passenger limit",
+    "DRIVER_UPDATED": "Changed a vehicle's driver", "ENFORCER_DETAILS_SAVED": "Finished enforcer setup",
+    "INTERCEPTION_LOGGED": "Logged an interception", "REPORT_DOWNLOADED": "Downloaded a report", "MOBILE_INTERCEPT": "Logged an interception (app)",
+    "PASSENGER_COMPLAINT": "Passenger sent a report", "CONFIRM_SENT": "Sent a confirmation code",
+    "CONFIRMED": "Confirmed their contact details", "SHIFT": "Changed shift status",
+    "PASSENGER_REPORT_OPEN": "Reopened a passenger report", "PASSENGER_REPORT_REVIEWED": "Marked a passenger report under review",
+    "PASSENGER_REPORT_RESOLVED": "Resolved a passenger report",
+    "VEHICLE_ADDED": "Added a vehicle", "CAPACITY_REQUEST": "Sent a seating setup to the LTFRB",
+    "SEAT_APPROVED": "Approved a seating setup", "SEAT_REJECTED": "Turned down a seating setup",
+    "DISPATCH_ISSUED": "Sent a dispatch order", "DISPATCH_CANCELLED": "Cancelled a dispatch order",
+    "ORG_SUSPENDED": "Suspended an organization",
+    "ORG_RESTORED": "Restored an organization",
+}
+
+def event_text(event) -> str:
+    """'PUV_REMOVED: ABC 123' -> 'Removed a vehicle: ABC 123'. Unknown codes come back unchanged."""
+    event = str(event or "")
+    code, sep, rest = event.partition(":")
+    head = code.split(" (")[0].strip()
+    words = EVENT_WORDS.get(head)
+    if not words:
+        return event
+    extra = code[len(head):].strip()          # e.g. "(mobile)"
+    return words + (f" {extra}" if extra else "") + (f":{rest}" if sep else "")
+
+templates.env.filters["event_text"] = event_text
+templates.env.filters["when_text"] = report_engine.fmt_when    # '2026-12-13T14:32:05' -> 'Dec 13, 2026 2:32 PM'
 
 # --- WEBSOCKET MANAGER ---
 class ConnectionManager:
@@ -359,10 +400,36 @@ def check_password_login(kind: str, username: str, password: str, role: str):
         note_login_fail(kind, username)
         return None, None
     clear_login_fails(kind, username)
+    blocked = access_block(username, user)
+    if blocked:
+        return None, blocked              # right password, but the admin has switched this access off
     if not str(user.get("password", "")).startswith(_PW_PREFIX):
         user["password"] = hash_password(password)
         db_save_user(username, user)
     return user, None
+
+# --- WHO MAY SIGN IN: the system admin can suspend a cooperative (Users & accounts page) ---
+def account_org(username: str, user: dict) -> str:
+    """The cooperative account an account belongs to: itself for a cooperative,
+    the cooperative that added (or now uses) a driver. Empty for everyone else."""
+    role = user.get("role")
+    if role == "cooperative":
+        return username
+    if role == "driver":
+        if user.get("coop_owner"):
+            return user["coop_owner"]
+        puv = find_driver_puv(username)
+        return (puv or {}).get("coop_owner") or ""
+    return ""
+
+def access_block(username: str, user: dict) -> str:
+    """Why this account may not sign in right now (empty when it may): its cooperative is suspended."""
+    org = account_org(username, user)
+    if org and users.get(org, {}).get("access_suspended"):
+        why = (users[org].get("access_change") or {}).get("reason")
+        return ("Your cooperative's access is suspended right now" + (f" ({why})" if why else "")
+                + ". Please contact the system admin.")
+    return ""
 
 # --- TEXT FROM USERS ---
 _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -382,7 +449,8 @@ def _session_ok(request: Request) -> bool:
     if not getattr(request.state, "users_fresh", False):
         return True                      # accounts weren't re-read on this quick request
     u = users.get(sess.get("username"))
-    if not u or u.get("role") != sess.get("role") or int(u.get("session_ver", 0)) != int(sess.get("ver", 0)):
+    if not u or u.get("role") != sess.get("role") or int(u.get("session_ver", 0)) != int(sess.get("ver", 0)) \
+            or access_block(sess.get("username"), u):
         sess.clear()
         return False
     return True
@@ -483,7 +551,7 @@ def compute_puv_stats():
     for p in puv_database:
         _normalize_puv(p)
         p['is_violator']    = p['passengers'] > p['capacity']
-        p['is_overheating'] = p.get('temp', 0) >= 37.5
+        p['is_overheating'] = p.get('temp', 0) >= HOT_C
         p['load_percentage'] = int((p['passengers'] / p['capacity']) * 100) if p['capacity'] > 0 else 0
     return {
         "total_units":       len(puv_database),
@@ -496,13 +564,69 @@ def compute_puv_stats_for(puvs: list):
     for p in puvs:
         _normalize_puv(p)
         p['is_violator']    = p['passengers'] > p['capacity']
-        p['is_overheating'] = p.get('temp', 0) >= 37.5
+        p['is_overheating'] = p.get('temp', 0) >= HOT_C
         p['load_percentage'] = int((p['passengers'] / p['capacity']) * 100) if p['capacity'] > 0 else 0
     return {
         "total_units":       len(puvs),
         "active_violations": len([p for p in puvs if p['is_violator']]),
         "thermal_warnings":  len([p for p in puvs if p.get('is_overheating')]),
         "moving_units":      len([p for p in puvs if p['status'] == 'Active']),
+    }
+
+def ago_text(ts) -> str:
+    """Seconds since a unix time, in plain words: "just now", "5 min ago", "3 h ago", "2 days ago"."""
+    try:
+        s = max(0, int(time.time()) - int(ts))
+    except (TypeError, ValueError):
+        return ""
+    if s < 60:
+        return "just now"
+    if s < 3600:
+        return f"{s // 60} min ago"
+    if s < 86400:
+        return f"{s // 3600} h ago"
+    d = s // 86400
+    return f"{d} day{'s' if d != 1 else ''} ago"
+
+def sensor_state(p: dict, now: int = None) -> dict:
+    """Health of a vehicle's sensor box: online (sent data recently), offline, or never connected.
+    Device health only: no location or passenger data."""
+    now = now or int(time.time())
+    ts = p.get("device_ts")
+    if not ts:
+        return {"state": "never", "label": "Not connected yet", "ago": ""}
+    if now - int(ts) <= DEVICE_ONLINE_S:
+        return {"state": "online", "label": "Online", "ago": ago_text(ts)}
+    return {"state": "offline", "label": "Offline", "ago": ago_text(ts)}
+
+def admin_overview() -> dict:
+    """What the system admin's dashboard shows: accounts, vehicles, sensor boxes, recent activity."""
+    now = int(time.time())
+    roles = {r: 0 for r in ("ltfrb", "cooperative", "driver", "enforcer", "passenger", "admin")}
+    unconfirmed = 0
+    for u in users.values():
+        r = u.get("role")
+        if r in roles:
+            roles[r] += 1
+        if r in WEB_ROLES and r != "admin" and not mobile_is_confirmed(u):
+            unconfirmed += 1
+    sensors = []
+    for p in puv_database:
+        st = sensor_state(p, now)
+        sensors.append({"plate": p.get("plate", ""), "company": p.get("company", ""), **st})
+    order = {"offline": 0, "never": 1, "online": 2}
+    sensors.sort(key=lambda x: (order[x["state"]], x["plate"]))
+    count = lambda st: sum(1 for x in sensors if x["state"] == st)
+    return {
+        "roles": roles,
+        "accounts_total": sum(roles.values()),
+        "unconfirmed": unconfirmed,
+        "vehicles_total": len(puv_database),
+        "sensors": sensors,
+        "sensors_online": count("online"),
+        "sensors_offline": count("offline"),
+        "sensors_never": count("never"),
+        "audit_logs": audit_logs,
     }
 
 def find_driver_puv(username: str):
@@ -517,7 +641,7 @@ def puv_live_payload(puv: dict) -> dict:
     capacity       = puv.get('capacity', 0) or 0
     temp           = puv.get('temp', 0) or 0
     is_violator    = passengers > capacity
-    is_overheating = temp >= 37.5
+    is_overheating = temp >= HOT_C
     return {
         "type":           "violation" if is_violator or is_overheating else "update",
         "puv_id":         puv.get('id'),
@@ -539,6 +663,8 @@ def puv_live_payload(puv: dict) -> dict:
         "device_ts":      puv.get('device_ts'),     # when the in-vehicle counter last reported (Unix time)
         "gps_at":         puv.get('gps_at'),        # time of the last GPS position, e.g. "4:09:33 AM"
         "gps_ts":         puv.get('gps_ts'),        # same, as Unix time (for "x min ago")
+        "shift_start":    puv.get('shift_start'),   # when the current (or last) driver shift began (Unix time)
+        "dispatch_at":    (puv.get('dispatch') or {}).get('at') if isinstance(puv.get('dispatch'), dict) else None,
     }
 
 def _as_int(value, fallback):
@@ -560,7 +686,7 @@ async def notify_data_changed(scope: str, vehicle_id=None):
 
 def log_audit(actor: str, event: str, ip: str, category: str = "blue"):
     entry = {
-        "timestamp": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "timestamp": datetime.datetime.now(PH_TZ).strftime("%Y-%m-%d %H:%M:%S"),   # Philippine time (Vercel runs in UTC)
         "actor": actor, "event": event, "ip": ip, "category": category
     }
     audit_logs.insert(0, entry)
@@ -851,6 +977,120 @@ async def logout(request: Request):
     return RedirectResponse(url="/login", status_code=302)
 
 # --- SETTINGS ---
+# --- HOW TO USE: a plain-language guide for each admin type (System admin, LTFRB, cooperative) ---
+HELP_GUIDES = {
+    "admin": ("You look after the whole system: accounts, vehicles and records. Here is what each page is for and how to use it.", [
+        {"title": "Dashboard", "icon": "fa-house", "href": "/dashboard",
+         "what": "A quick look at the whole system: how many accounts and vehicles there are, which sensor boxes are working, and what happened lately.",
+         "steps": ["Check the cards at the top for the number of accounts, vehicles and sensor boxes online.",
+                   "Look at Sensor boxes to see which vehicles stopped sending data.",
+                   "Read Recent activity for the newest sign-ins and changes."]},
+        {"title": "Users & accounts", "icon": "fa-users-gear", "href": "/user_management",
+         "what": "Every account in MaxSeat. You create LTFRB admin, cooperative and enforcer accounts here, and you can suspend a cooperative.",
+         "steps": ["Press an account type (for example Cooperatives) to see its accounts. Use Search to find one fast.",
+                   "Press a name to open it. From there you can view details, reset the password, or remove the account.",
+                   "To add someone, press Create account, pick LTFRB admin, Cooperative or Enforcer, fill in the boxes, then press the green button.",
+                   "LTFRB admins and cooperatives get their login by text. For an enforcer, give the ID and password in person; they finish setting up on the app.",
+                   "To stop a cooperative and its drivers from signing in, open the cooperative and press Suspend access, then type the reason. Press Restore access to let them back in."]},
+        {"title": "Activity log", "icon": "fa-file-invoice", "href": "/audit_logs",
+         "what": "A list of every sign-in and every change made on the website and the app, newest first.",
+         "steps": ["Scroll down to see older activity.",
+                   "Each line shows when it happened, who did it, what they did, and from which device address."]},
+        {"title": "Vehicles", "icon": "fa-bus", "href": "/fleet",
+         "what": "Every vehicle, its passenger limit and LTFRB check, and its sensor box. The tabs show each vehicle's history.",
+         "steps": ["The list shows the passenger limit, whether the LTFRB approved it, and if the sensor box is online.",
+                   "Press Logs on a vehicle to see its history, or use the tabs: Status history, Passengers & temperature, GPS locations and Driver shifts.",
+                   "On a history tab, pick a vehicle at the top right to see only that one.",
+                   "Cooperatives add and edit their own vehicles. Use Remove only for a vehicle that is no longer in service."]},
+        {"title": "Dispatch & enforcement", "icon": "fa-location-crosshairs", "href": "/admin/dispatch",
+         "what": "The dispatch orders the LTFRB sent to field officers, and every warning, ticket and hold the officers filed. View only.",
+         "steps": ["Dispatch orders shows each order, who it went to, and whether an officer responded or it was cancelled.",
+                   "Press Enforcement actions to see the warnings, tickets and holds."]},
+        {"title": "Global reports", "icon": "fa-chart-bar", "href": "/admin/reports",
+         "what": "Reports on every operator and vehicle that you can download.",
+         "steps": ["Step 1: pick the kind of report.", "Step 2: pick the dates.",
+                   "Step 3: narrow it down if you need to, then check the preview.",
+                   "Press Download PDF to print or share it, or Download CSV to open it in Excel or Google Sheets."]},
+        {"title": "Settings", "icon": "fa-gear", "href": "/settings",
+         "what": "Your own profile, how the website looks, and your password.",
+         "steps": ["Update your name, email or mobile number, then save.", "To change your password, type the current one, then the new one twice."]},
+    ]),
+    "ltfrb": ("You watch for violations, send field officers, approve seating and make regulatory reports. Here is what each page is for and how to use it.", [
+        {"title": "Dashboard", "icon": "fa-house", "href": "/dashboard",
+         "what": "A live map of every vehicle, with the ones breaking a rule shown first.",
+         "steps": ["Vehicles that are overloaded or too hot are listed first.", "Press a vehicle on the map to see its passenger count and temperature."]},
+        {"title": "Active violations", "icon": "fa-triangle-exclamation", "href": "/intercepts",
+         "what": "Vehicles breaking a rule right now, and whether an officer has been sent.",
+         "steps": ["Find the vehicle in the list.", "Press Send officer to send a field officer (see Dispatch orders below).",
+                   "Once an order is sent, the vehicle shows Order sent and who it went to."]},
+        {"title": "Dispatch orders", "icon": "fa-location-crosshairs", "href": "/dispatch_orders",
+         "what": "Where you send field officers to vehicles that break a rule, and follow up on the orders.",
+         "steps": ["Under Needs an officer, press Send officer on the vehicle.",
+                   "Pick an officer, or leave it on Any field officer on duty. You can add a note, like where the vehicle is heading. Press Send order.",
+                   "The order shows under Open orders. The driver's screen also shows a notice.",
+                   "When the officer files the interception on the app, the order closes by itself. Press Cancel order if it is no longer needed."]},
+        {"title": "Passenger reports", "icon": "fa-bullhorn", "href": "/passenger_reports",
+         "what": "Complaints passengers sent from the mobile app, like overloading or a hot cabin.",
+         "steps": ["New reports are at the top.", "Press Mark reviewed once you have looked at a report.",
+                   "Press Resolve when it has been handled, and write what was done. Press Reopen if it needs more work."]},
+        {"title": "Violation records", "icon": "fa-database", "href": "/records",
+         "what": "Every overloading and high temperature incident the sensors caught.", "steps": ["Scroll or search to find a vehicle's past incidents."]},
+        {"title": "Enforcement actions", "icon": "fa-ticket", "href": "/citations",
+         "what": "Every warning, ticket and hold that field officers filed on the app.", "steps": ["Each line shows the vehicle, what the officer did, the fine, and its status."]},
+        {"title": "Seat approvals", "icon": "fa-chair", "href": "/ltfrb/seating",
+         "what": "Cooperatives send each vehicle's seating setup here. A change is only used after you approve it.",
+         "steps": ["Compare Approved now with Asking for on each request.", "Check that the numbers match what the vehicle's franchise allows.",
+                   "Press Approve to use the new limit right away, or Turn down and type the reason. The cooperative sees your reason."]},
+        {"title": "Regulatory reports", "icon": "fa-chart-bar", "href": "/reports",
+         "what": "Reports on every operator and vehicle that you can download.",
+         "steps": ["Step 1: pick the kind of report.", "Step 2: pick the dates.", "Step 3: narrow it down if you need to, then check the preview.",
+                   "Press Download PDF to print or share it, or Download CSV to open it in Excel or Google Sheets."]},
+        {"title": "Settings", "icon": "fa-gear", "href": "/settings",
+         "what": "Your own profile, how the website looks, and your password.",
+         "steps": ["Update your name, email or mobile number, then save.", "To change your password, type the current one, then the new one twice."]},
+    ]),
+    "cooperative": ("You manage your cooperative's vehicles and drivers. Here is what each page is for and how to use it.", [
+        {"title": "Dashboard", "icon": "fa-house", "href": "/dashboard",
+         "what": "A live map of your vehicles with their passenger count and cabin temperature.",
+         "steps": ["Vehicles that are overloaded or too hot stand out.", "Press a vehicle to see its details."]},
+        {"title": "Vehicles", "icon": "fa-bus", "href": "/coop/fleet",
+         "what": "Your vehicles, their drivers, and their seating.",
+         "steps": ["Press Add a vehicle, fill in its details and seating, then save. The LTFRB checks its seating.",
+                   "Use Assign driver to shift to pick who drives each vehicle.",
+                   "If the LTFRB turned down a seating setup, the reason shows on the vehicle."]},
+        {"title": "Passenger limits", "icon": "fa-sliders", "href": "/configure_seating",
+         "what": "Where you change how many passengers a vehicle may carry. The LTFRB approves every change.",
+         "steps": ["Type the new seated and standing numbers for the vehicle.", "Press Send to LTFRB. The vehicle keeps its current limit for now.",
+                   "Check LTFRB check: Approved means the new limit is in use. Not approved shows the LTFRB's reason; fix it and send again."]},
+        {"title": "Drivers", "icon": "fa-id-card", "href": "/coop/drivers",
+         "what": "Your drivers' accounts.",
+         "steps": ["Press Add driver, fill in their name and mobile number, then press the green button. Their login is texted to them.",
+                   "Press a driver to edit their details or remove them."]},
+        {"title": "Violations & enforcement", "icon": "fa-triangle-exclamation", "href": "/coop/violations",
+         "what": "Your vehicles that are breaking a rule now, and what field officers did about them.",
+         "steps": ["Live Violations shows what is happening now.", "Enforcement Actions shows the warnings, tickets and holds given to your vehicles."]},
+        {"title": "Passenger reports", "icon": "fa-bullhorn", "href": "/passenger_reports",
+         "what": "Complaints passengers sent about your vehicles.", "steps": ["Read each report and talk to the driver if needed."]},
+        {"title": "Records", "icon": "fa-database", "href": "/records",
+         "what": "Every overloading and high temperature incident on your vehicles.", "steps": ["Scroll or search to find a vehicle's past incidents."]},
+        {"title": "Reports", "icon": "fa-chart-bar", "href": "/coop/reports",
+         "what": "Reports on your vehicles that you can download.",
+         "steps": ["Pick the kind of report and the dates, check the preview, then press Download PDF or Download CSV."]},
+        {"title": "Settings", "icon": "fa-gear", "href": "/settings",
+         "what": "Your own profile, how the website looks, and your password.",
+         "steps": ["Update your details, then save.", "To change your password, type the current one, then the new one twice."]},
+    ]),
+}
+
+@app.get("/help", response_class=HTMLResponse)
+async def help_page(request: Request):
+    if not is_logged_in(request):          return RedirectResponse(url="/login", status_code=302)
+    if requires_password_change(request):  return RedirectResponse(url="/change_password", status_code=302)
+    role = get_role(request)
+    if role not in HELP_GUIDES:            return RedirectResponse(url="/dashboard", status_code=302)
+    intro, guide = HELP_GUIDES[role]
+    return TR(request, "help.html", {"role": role, "intro": intro, "guide": guide})
+
 @app.get("/settings", response_class=HTMLResponse)
 async def settings(request: Request):
     if not is_logged_in(request):          return RedirectResponse(url="/login", status_code=302)
@@ -880,10 +1120,9 @@ async def dashboard(request: Request):
     role  = get_role(request)
     stats = compute_puv_stats()
     if role == 'admin':
-        return TR(request, "admin/dashboard.html", {
-            "puvs": puv_database, "role": role, "stats": stats,
-            "citations": citations_db, "audit_logs": audit_logs
-        })
+        # System admins look after accounts, vehicles and devices. Live tracking and reports
+        # belong to the LTFRB and the cooperatives, so this page shows system health only.
+        return TR(request, "admin/dashboard.html", dict(admin_overview(), role=role))
     elif role == 'ltfrb':
         sorted_puvs = sorted(puv_database, key=lambda x: (x['passengers'] / x['capacity']) if x['capacity'] > 0 else 0, reverse=True)
         return TR(request, "enforcer/dashboard.html", {"puvs": sorted_puvs, "role": role, "stats": stats,
@@ -909,10 +1148,28 @@ async def dashboard(request: Request):
 # ==========================================
 # ADMIN ROUTES
 # ==========================================
+SEAT_LABELS = {"approved": ("Approved", "green"), "pending": ("Waiting for LTFRB", "yellow"), "rejected": ("Not approved", "red")}
+
 @app.get("/fleet", response_class=HTMLResponse)
 async def fleet(request: Request):
+    """The admin's Vehicles tab: the vehicle list (with each one's seat setup and sensor box),
+    plus its logs on the other views: status history, readings, GPS locations and driver shifts."""
     if get_role(request) != 'admin': return RedirectResponse(url="/dashboard", status_code=302)
-    return TR(request, "admin/fleet.html", {"role": "admin", "puvs": puv_database})
+    view = request.query_params.get("view", "")
+    if view in FLEET_VIEWS:
+        return FLEET_VIEWS[view](request)
+    now = int(time.time())
+    rows = []
+    for p in puv_database:
+        _normalize_puv(p)
+        owner = users.get(p.get("coop_owner") or "", {})
+        st = seat_state(p)
+        pend = p.get("pending_capacity") if isinstance(p.get("pending_capacity"), dict) else None
+        rows.append(dict(p, sensor=sensor_state(p, now),
+                         owner_name=owner.get("organization") or owner.get("full_name") or "",
+                         seat_label=SEAT_LABELS[st][0], seat_tone=SEAT_LABELS[st][1], seat_pending=pend,
+                         seat_total=(p.get("capacity") or 0) + (p.get("standing_capacity") or 0)))
+    return TR(request, "admin/fleet.html", {"role": "admin", "puvs": rows, "tabs": _log_tabs("", request)})
 
 @app.get("/user_management", response_class=HTMLResponse)
 async def user_management(request: Request):
@@ -929,22 +1186,28 @@ async def user_management(request: Request):
         if u.get("role") == "driver":
             puv = find_driver_puv(uname)
             x["puv"] = puv.get("plate", "") if puv else ""
+            org = account_org(uname, u)
+            x["coop_suspended"] = bool(org and users.get(org, {}).get("access_suspended"))
         elif u.get("role") == "cooperative":
             x["fleet"] = len(get_coop_puvs(uname))
+            x["suspended"] = bool(u.get("access_suspended"))
+            x["suspend_reason"] = (u.get("access_change") or {}).get("reason", "")
+        elif u.get("role") == "enforcer":
+            x["setup_pending"] = any(enforcer_setup(u).values())
         extras[uname] = x
     return TR(request, "admin/user_management.html", {"role": "admin", "users_db": users, "extras": extras,
                                                       "messages": get_flash(request)})
 
 # --- ACCOUNTS: one way to create them ---
 # Who creates what:
-#   admin        -> LTFRB admins and cooperatives (and can still see every account)
-#   LTFRB admin  -> field enforcers   (/ltfrb/enforcers)
+#   admin        -> LTFRB admins, cooperatives and field enforcers (/user_management),
+#                   and can see every account
 #   cooperative  -> its own drivers   (/coop/drivers)
 # The login details are texted to the new account's mobile number, and emailed too when there
 # is an email. Email is optional for drivers and enforcers (many don't have one). The number
 # the login was texted to counts as confirmed, so these accounts skip mobile confirmation.
 ACCOUNT_ROLES = ("admin", "ltfrb", "enforcer", "driver", "cooperative")
-ADMIN_CREATES = ("ltfrb", "cooperative")
+ADMIN_CREATES = ("ltfrb", "cooperative", "enforcer")
 EMAIL_OPTIONAL_ROLES = ("enforcer", "driver")
 _ID_PREFIX    = {"admin": "2026", "enforcer": "2027", "driver": "2028", "cooperative": "2029", "ltfrb": "2031"}
 
@@ -1081,8 +1344,8 @@ async def create_user(request: Request):
     data = await request.json()
     role = (data or {}).get("role", "") if isinstance(data, dict) else ""
     if role not in ADMIN_CREATES:
-        return JSONResponse({"success": False, "error": "Admins create LTFRB admin and cooperative accounts only. "
-                                                        "LTFRB admins add enforcers, and cooperatives add their drivers."},
+        return JSONResponse({"success": False, "error": "Create LTFRB admin, cooperative and enforcer accounts here. "
+                                                        "Cooperatives add their own drivers."},
                             status_code=403)
     return await create_account(request, data, role, request.session.get('username', 'admin'))
 
@@ -1197,18 +1460,9 @@ async def configure_seating(request: Request):
 
 @app.post("/api/update_capacity")
 async def update_capacity(request: Request):
-    if get_role(request) != 'cooperative':
-        return JSONResponse({"success": False, "error": "Unauthorized"}, status_code=403)
-    data         = await request.json()
-    puv_id       = data.get("puv_id")
-    new_capacity = _as_int(data.get("capacity"), 0)
-    puv = _puv_for_role(request, puv_id)
-    if puv and 0 < new_capacity <= 100:
-        puv['capacity'] = int(new_capacity)
-        db_save_puv(puv['id'], puv)
-        await notify_data_changed("fleet", puv['id'])
-        return JSONResponse({"success": True, "plate": puv['plate'], "capacity": puv['capacity']})
-    return JSONResponse({"success": False, "error": "Vehicle not found or invalid capacity."})
+    """Older pages called this to change a limit straight away. A cooperative's change now goes
+    to the LTFRB for approval, like every seating change."""
+    return await coop_request_capacity(request)
 
 @app.get("/audit_logs", response_class=HTMLResponse)
 async def audit_logs_page(request: Request):
@@ -1216,10 +1470,298 @@ async def audit_logs_page(request: Request):
     audit_logs[:] = db_load_audit_logs()
     return TR(request, "admin/audit_logs.html", {"role": "admin", "logs": audit_logs})
 
+# ==========================================
+# SYSTEM ADMIN: monitoring and records (view only, per the use case)
+# ==========================================
+def ts_text(ts, seconds: bool = False) -> str:
+    """Unix time -> 'Today, 2:32 PM', 'Yesterday, 2:32 PM' or 'Dec 10, 2026, 2:32 PM' (Philippine time)."""
+    try:
+        d = datetime.datetime.fromtimestamp(float(ts), PH_TZ)
+    except (TypeError, ValueError, OSError):
+        return ""
+    clock = d.strftime("%I:%M:%S %p" if seconds else "%I:%M %p").lstrip("0")
+    days = (datetime.datetime.now(PH_TZ).date() - d.date()).days
+    day = "Today" if days == 0 else "Yesterday" if days == 1 else d.strftime("%b %d, %Y").replace(" 0", " ")
+    return f"{day}, {clock}"
+
+def dur_text(seconds) -> str:
+    s = max(0, int(seconds or 0))
+    if s < 60:
+        return "under a minute"
+    h, m = s // 3600, (s % 3600) // 60
+    return f"{h} h {m} min" if h else f"{m} min"
+
+templates.env.filters["ts_text"] = ts_text
+
+def C(t="", sub="", tone="", icon="", strong=False, mono=False, title=""):
+    """One table cell for admin/view.html. tone: green, red, yellow, gray, blue (shows a badge)."""
+    return {"t": "" if t is None else str(t), "sub": sub or "", "tone": tone, "icon": icon,
+            "strong": strong, "mono": mono, "title": title}
+
+def _veh_cell(p_or_plate, company=""):
+    if isinstance(p_or_plate, dict):
+        return C(p_or_plate.get("plate", ""), p_or_plate.get("company", ""), strong=True)
+    return C(p_or_plate or "Removed vehicle", company, strong=True)
+
+def _admin_view(request, *, title, subtitle, sections, cards=None, tabs=None, note="", live_key="", plate_filter=False):
+    plates = sorted(p.get("plate", "") for p in puv_database if p.get("plate")) if plate_filter else []
+    return TR(request, "admin/view.html", {"role": "admin", "title": title, "subtitle": subtitle, "sections": sections,
+                                          "cards": cards or [], "tabs": tabs or [], "note": note, "live_key": live_key,
+                                          "plates": plates, "plate": request.query_params.get("plate", "")})
+
+def _picked_puv(request):
+    plate = clean_text(request.query_params.get("plate", ""), 20).upper()
+    return next((p for p in puv_database if str(p.get("plate", "")).upper() == plate), None) if plate else None
+
+def _log_tabs(active: str, request) -> list:
+    """The views of the Vehicles tab. The picked vehicle carries over between the log views."""
+    plate = request.query_params.get("plate", "")
+    q = f"&plate={quote(plate)}" if plate else ""
+    tabs = [("", "All vehicles", "fa-bus"), ("status", "Status history", "fa-wave-square"),
+            ("readings", "Passengers & temperature", "fa-gauge"), ("gnss", "GPS locations", "fa-satellite"),
+            ("shifts", "Driver shifts", "fa-user-clock")]
+    return [{"label": l, "icon": i, "href": f"/fleet?view={k}{q}" if k else "/fleet", "active": k == active} for k, l, i in tabs]
+
+def _enf_tabs(active: str) -> list:
+    return [{"label": "Dispatch orders", "icon": "fa-location-crosshairs", "href": "/admin/dispatch", "active": active == "dispatch"},
+            {"label": "Enforcement actions", "icon": "fa-gavel", "href": "/admin/enforcement", "active": active == "enforcement"}]
+
+STATUS_EVENTS = {
+    "online":         ("Sensor box turned on", "green", "fa-plug-circle-check"),
+    "offline":        ("Sensor box stopped sending", "gray", "fa-plug-circle-xmark"),
+    "overload_start": ("Overloaded", "red", "fa-triangle-exclamation"),
+    "overload_end":   ("Back within the limit", "green", "fa-circle-check"),
+    "heat_start":     ("Too hot", "yellow", "fa-temperature-high"),
+    "heat_end":       ("Temperature normal again", "green", "fa-temperature-low"),
+}
+
+@app.get("/admin/logs")
+@app.get("/admin/logs/{view}")
+@app.get("/admin/seating")
+async def old_vehicle_log_links(request: Request, view: str = ""):
+    # Vehicle logs and seat setups are part of the Vehicles tab now
+    q = f"?view={quote(view)}" if view in ("status", "readings", "gnss", "shifts") else ""
+    return RedirectResponse(url="/fleet" + q, status_code=302)
+
+def admin_status_logs(request: Request):
+    pick, vehicles = _picked_puv(request), {str(p["id"]): p for p in puv_database}
+    recs = db_load_records("status", ref=pick["id"] if pick else None, limit=400)
+    rows = []
+    for r in recs:
+        label, tone, icon = STATUS_EVENTS.get(r.get("event"), (r.get("event", ""), "gray", "fa-circle"))
+        if r.get("event", "").startswith("overload"):
+            detail = f"{r.get('passengers', 0)} passengers, limit {r.get('capacity', 0)}"
+        elif r.get("event", "").startswith("heat"):
+            detail = f"Cabin {r.get('temp', 0)}°C (limit {HOT_C:g}°C)"
+        else:
+            detail = f"Driver: {r.get('driver_name') or 'Unassigned'}"
+        p = vehicles.get(str(r.get("ref")))
+        rows.append([C(ts_text(r["ts"])), _veh_cell(p) if p else _veh_cell(r.get("plate")), C(label, tone=tone, icon=icon), C(detail)])
+    now = int(time.time())
+    states = [sensor_state(p, now)["state"] for p in puv_database]
+    day = sum(1 for r in recs if r["ts"] >= time.time() - 86400)
+    cards = [{"label": "Sensor boxes online", "value": states.count("online"), "sub": f"of {len(states)} vehicles", "tone": "green"},
+             {"label": "Offline", "value": states.count("offline"), "sub": "stopped sending data", "tone": "gray"},
+             {"label": "Never connected", "value": states.count("never"), "sub": "no reading yet", "tone": "yellow"},
+             {"label": "Events, last 24 h", "value": day, "sub": pick["plate"] if pick else "all vehicles", "tone": "blue"}]
+    return _admin_view(request, title="Vehicle status history", subtitle="Vehicle status logs: when each vehicle's sensor box turned on or off, and when the vehicle was overloaded or too hot.",
+                       tabs=_log_tabs("status", request), cards=cards, plate_filter=True, live_key="status",
+                       sections=[{"columns": ["When", "Vehicle", "What happened", "Details"], "rows": rows,
+                                  "empty": "No status changes saved yet. They appear once sensor boxes send readings."}],
+                       note="Newest first. Pick a vehicle at the top right to see only that one. Shows up to 400 events; anything older than 60 days is cleared.")
+
+def admin_sensor_readings(request: Request):
+    pick, now = _picked_puv(request), int(time.time())
+    latest = []
+    for p in sorted(puv_database, key=lambda x: x.get("plate", "")):
+        if pick and p is not pick:
+            continue
+        _normalize_puv(p)
+        st = sensor_state(p, now)
+        over = p["passengers"] > p["capacity"]
+        latest.append([_veh_cell(p),
+                       C(f"{p['passengers']} / {p['capacity']}", "over the limit" if over else "", tone="red" if over else ""),
+                       C(f"{p.get('temp', 0)}°C" if p.get("device_ts") else "—", tone="yellow" if p.get("temp", 0) >= HOT_C else ""),
+                       C(f"{round(p['humidity'])}%" if isinstance(p.get("humidity"), (int, float)) else "—"),
+                       C(st["label"], st["ago"], tone={"online": "green", "offline": "gray", "never": "yellow"}[st["state"]]),
+                       C(ts_text(p["device_ts"], True) if p.get("device_ts") else "No reading yet")])
+    hist = []
+    for r in db_load_records("reading", ref=pick["id"] if pick else None, limit=300):
+        over = (r.get("passengers") or 0) > (r.get("capacity") or 0)
+        hist.append([C(ts_text(r["ts"], True)), _veh_cell(r.get("plate")),
+                     C(f"{r.get('passengers', 0)} / {r.get('capacity', 0)}", tone="red" if over else ""),
+                     C(f"{r.get('temp', 0)}°C", tone="yellow" if (r.get("temp") or 0) >= HOT_C else ""),
+                     C(f"{round(r['humidity'])}%" if isinstance(r.get("humidity"), (int, float)) else "—"),
+                     C(r.get("driver_name") or "Unassigned")])
+    return _admin_view(request, title="Passenger and temperature readings", subtitle="Sensor readings: the passenger count, cabin temperature and humidity each vehicle's sensor box sends.",
+                       tabs=_log_tabs("readings", request), plate_filter=True, live_key="readings",
+                       sections=[{"title": "Latest reading", "columns": ["Vehicle", "Passengers", "Temperature", "Humidity", "Sensor box", "Last reading"],
+                                  "rows": latest, "empty": "No vehicles yet."},
+                                 {"title": "Earlier readings", "columns": ["When", "Vehicle", "Passengers", "Temperature", "Humidity", "Driver"],
+                                  "rows": hist, "empty": "No readings saved yet."}],
+                       note="A reading is saved each time the count or temperature changes, and at least once a minute while the sensor box is on. "
+                            f"Highlighted passengers mean more than the limit; highlighted temperature means {HOT_C:g}°C or hotter.")
+
+def admin_gnss_readings(request: Request):
+    pick = _picked_puv(request)
+    latest = []
+    for p in sorted(puv_database, key=lambda x: x.get("plate", "")):
+        if pick and p is not pick:
+            continue
+        _normalize_puv(p)
+        has = p.get("has_gps") and p.get("gps_ts")
+        latest.append([_veh_cell(p),
+                       C(f"{float(p['lat']):.5f}, {float(p['lng']):.5f}" if has else "No GPS fix yet", mono=bool(has)),
+                       C(p.get("loc_name") if has else "—"),
+                       C(p.get("speed") or "—" if has else "—"),
+                       C(ts_text(p["gps_ts"], True) if has else "—", ago_text(p["gps_ts"]) if has else "")])
+    hist = []
+    for r in db_load_records("gnss", ref=pick["id"] if pick else None, limit=300):
+        try:
+            coords = f"{float(r.get('lat')):.5f}, {float(r.get('lng')):.5f}"
+        except (TypeError, ValueError):
+            coords = "—"
+        hist.append([C(ts_text(r["ts"], True)), _veh_cell(r.get("plate")), C(coords, mono=True),
+                     C(r.get("loc_name") or "—"), C(r.get("speed") or "—")])
+    return _admin_view(request, title="GPS locations", subtitle="GNSS readings: where each vehicle's sensor box says it is.",
+                       tabs=_log_tabs("gnss", request), plate_filter=True, live_key="gnss",
+                       sections=[{"title": "Latest position", "columns": ["Vehicle", "Coordinates", "Place", "Speed", "GPS fix"],
+                                  "rows": latest, "empty": "No vehicles yet."},
+                                 {"title": "Earlier locations", "columns": ["When", "Vehicle", "Coordinates", "Place", "Speed"],
+                                  "rows": hist, "empty": "No GPS positions saved yet."}],
+                       note="A location is saved each time the vehicle moves, and at least once a minute while the GPS works. "
+                            "When the GPS has no signal, nothing is saved.")
+
+def driver_shifts(days: int = 30, pick=None) -> list:
+    """Shifts from the status logs: from 'sensor box online' until it went offline.
+    The newest shift of a vehicle that is still online is ongoing."""
+    recs = db_load_records("status", ref=pick["id"] if pick else None, since=time.time() - days * 86400,
+                           limit=5000, oldest_first=True)
+    vehicles, now = {str(p["id"]): p for p in puv_database}, time.time()
+    open_by_vehicle, shifts = {}, []
+    for r in recs:
+        ref = str(r.get("ref"))
+        if r.get("event") == "online":
+            if ref in open_by_vehicle:                     # a start with no end saved: close it at this start
+                open_by_vehicle[ref]["end"] = r["ts"]
+            sh = {"ref": ref, "plate": r.get("plate"), "driver": r.get("driver", ""), "driver_name": r.get("driver_name") or "Unassigned",
+                  "start": r["ts"], "end": None}
+            shifts.append(sh)
+            open_by_vehicle[ref] = sh
+        elif r.get("event") == "offline" and ref in open_by_vehicle:
+            open_by_vehicle.pop(ref)["end"] = r["ts"]
+    for ref, sh in open_by_vehicle.items():
+        p = vehicles.get(ref) or {}
+        last = p.get("device_ts") or sh["start"]
+        if now - last <= DEVICE_ONLINE_S:
+            sh["ongoing"], sh["end"] = True, now
+        else:
+            sh["end"] = last
+    for sh in shifts:
+        p = vehicles.get(sh["ref"]) or {}
+        sh["company"] = p.get("company", "")
+        sh["length"] = max(0, (sh["end"] or sh["start"]) - sh["start"])
+    shifts.sort(key=lambda x: x["start"], reverse=True)
+    return shifts
+
+def admin_driver_shifts(request: Request):
+    pick = _picked_puv(request)
+    shifts = driver_shifts(30, pick)
+    rows = [[C(sh["driver_name"], strong=True), _veh_cell(sh["plate"], sh["company"]), C(ts_text(sh["start"])),
+             C("—" if sh.get("ongoing") else ts_text(sh["end"])), C(dur_text(sh["length"])),
+             C("On shift now", tone="green", icon="fa-circle-play") if sh.get("ongoing") else C("Ended", tone="gray")]
+            for sh in shifts]
+    week = [sh for sh in shifts if sh["start"] >= time.time() - 7 * 86400]
+    cards = [{"label": "On shift now", "value": sum(1 for sh in shifts if sh.get("ongoing")), "sub": "sensor box running", "tone": "green"},
+             {"label": "Shifts, last 7 days", "value": len(week), "sub": pick["plate"] if pick else "all vehicles", "tone": "blue"},
+             {"label": "Hours, last 7 days", "value": round(sum(sh["length"] for sh in week) / 3600, 1), "sub": "time on the road", "tone": "blue"}]
+    return _admin_view(request, title="Driver shifts", subtitle="When each driver was on the road, from the sensor box in their vehicle.",
+                       tabs=_log_tabs("shifts", request), cards=cards, plate_filter=True, live_key="shifts",
+                       sections=[{"columns": ["Driver", "Vehicle", "Started", "Ended", "Length", "Status"], "rows": rows,
+                                  "empty": "No shifts yet. A shift starts when a vehicle's sensor box comes on."}],
+                       note="A shift starts when the vehicle's sensor box turns on and ends when it stops sending readings "
+                            f"for {DEVICE_ONLINE_S / 60:g} minutes. The driver is whoever is assigned to the vehicle when the shift starts. Shows the last 30 days.")
+
+FLEET_VIEWS = {"status": admin_status_logs, "readings": admin_sensor_readings,
+               "gnss": admin_gnss_readings, "shifts": admin_driver_shifts}
+
+@app.get("/admin/dispatch", response_class=HTMLResponse)
+async def admin_dispatch_orders(request: Request):
+    if get_role(request) != 'admin': return RedirectResponse(url="/dashboard", status_code=302)
+    recs = [dispatch_view(r) for r in db_load_records("dispatch", limit=300)]
+    why = {"OVERLOAD": "Overloaded", "THERMAL": "Too hot"}
+    rows = [[C(r["issued_text"]), _veh_cell(r.get("plate"), r.get("company", "")),
+             C(", ".join(why.get(v, v) for v in r.get("violations") or []) or "Sent by the LTFRB",
+               f"{r.get('passengers', 0)}/{r.get('capacity', 0)} passengers · {r.get('temp', 0)}°C"),
+             C(r.get("officer_name", ""), r.get("note", "")), C(r.get("issued_by_name") or r.get("issued_by", "")),
+             C(r["status_label"], tone=r["tone"]),
+             C(r["closed_text"] or "—", (f"Citation {r['citation']}" if r.get("citation") else (f"by {r['closed_by_name']}" if r.get("closed_by") else "")))]
+            for r in recs]
+    count = lambda st: sum(1 for r in recs if r.get("status") == st)
+    cards = [{"label": "Open", "value": count("open"), "sub": "waiting for an officer", "tone": "red"},
+             {"label": "Officer responded", "value": count("handled"), "sub": "interception filed", "tone": "green"},
+             {"label": "Cancelled", "value": count("cancelled"), "sub": "by the LTFRB", "tone": "gray"}]
+    return _admin_view(request, title="Dispatch orders", subtitle="Orders the LTFRB sent to field officers, and what happened to them.",
+                       tabs=_enf_tabs("dispatch"), cards=cards, live_key="dispatch",
+                       sections=[{"columns": ["Sent", "Vehicle", "Why", "Sent to", "Sent by", "Status", "Closed"], "rows": rows,
+                                  "empty": "The LTFRB hasn't sent any dispatch orders yet."}],
+                       note="An order closes when a field officer files an interception for that vehicle on the app, or when the LTFRB cancels it.")
+
+@app.get("/admin/enforcement", response_class=HTMLResponse)
+async def admin_enforcement_actions(request: Request):
+    if get_role(request) != 'admin': return RedirectResponse(url="/dashboard", status_code=302)
+    why = {"OVERLOAD": "Overloaded", "THERMAL": "Too hot"}
+    tone = {"warning": "gray", "ticket": "yellow", "apprehend": "red"}
+    rows, counts = [], {k: 0 for k in ACTION_LABELS}
+    for c in reversed(citations_db):
+        r = _record_row(c, "")
+        counts[r["action"]] = counts.get(r["action"], 0) + 1
+        rows.append([C(report_engine.fmt_when(r["at"]) if r["at"] else r["date"]), C(r["serial"], mono=True),
+                     _veh_cell(r["plate"], r["company"]), C(r["action_label"], tone=tone.get(r["action"], "gray")),
+                     C(", ".join(why.get(v, v) for v in r["violations"]) or "—"),
+                     C(r["officer_name"], r["agency"]), C(r["fine"] or "—"),
+                     C(r["status"].title(), tone="green" if r["status"] in ("PAID", "RESOLVED") else "yellow"),
+                     C("App" if c.get("source") == "mobile" else "Website")])
+    cards = [{"label": "All actions", "value": len(rows), "sub": "by field officers", "tone": "blue"},
+             {"label": "Citation tickets", "value": counts.get("ticket", 0), "sub": "₱5,000 each", "tone": "yellow"},
+             {"label": "Hold / flag", "value": counts.get("apprehend", 0), "sub": "vehicle held", "tone": "red"},
+             {"label": "Warnings", "value": counts.get("warning", 0), "sub": "no fine", "tone": "gray"}]
+    return _admin_view(request, title="Enforcement actions", subtitle="Every warning, ticket and hold field officers filed.",
+                       tabs=_enf_tabs("enforcement"), cards=cards, live_key="enforcement",
+                       sections=[{"columns": ["When", "Serial", "Vehicle", "Action", "Violation", "Officer", "Fine", "Status", "Filed on"],
+                                  "rows": rows, "empty": "No enforcement actions yet."}])
+
+# --- SYSTEM ADMIN: Manage Organizational Access: suspend or restore a cooperative (button on Users & accounts) ---
+@app.post("/api/admin/organizations")
+async def admin_set_org_access(request: Request):
+    if get_role(request) != 'admin':
+        return JSONResponse({"success": False, "error": "Unauthorized"}, status_code=403)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    uname = data.get("username", "")
+    u = users.get(uname)
+    if not u or u.get("role") != "cooperative":
+        return JSONResponse({"success": False, "error": "Cooperative not found."}, status_code=404)
+    suspend = bool(data.get("suspend"))
+    reason = clean_text(data.get("reason", ""), 300)
+    if suspend and not reason:
+        return JSONResponse({"success": False, "error": "Please give a reason. The cooperative sees it when they try to sign in."})
+    me = request.session.get("username", "admin")
+    u["access_suspended"] = suspend
+    u["access_change"] = {"at": ph_now_iso(), "by": me, "reason": reason if suspend else "", "suspended": suspend}
+    db_save_user(uname, u)
+    name = u.get("organization") or u.get("full_name") or uname
+    log_audit(me, f"{'ORG_SUSPENDED' if suspend else 'ORG_RESTORED'}: {name}", request.client.host if request.client else "unknown",
+              "red" if suspend else "green")
+    return JSONResponse({"success": True, "suspended": suspend})
+
 @app.get("/records", response_class=HTMLResponse)
 async def records(request: Request):
     role = get_role(request)
-    if role not in ['admin', 'ltfrb', 'cooperative']: return RedirectResponse(url="/dashboard", status_code=302)
+    if role not in ['ltfrb', 'cooperative']: return RedirectResponse(url="/dashboard", status_code=302)
     if role == 'cooperative':
         username  = request.session.get('username')
         puvs      = get_coop_puvs(username)
@@ -1231,8 +1773,8 @@ async def records(request: Request):
 
 @app.get("/admin_reports", response_class=HTMLResponse)
 async def admin_reports(request: Request):
-    if get_role(request) != 'admin': return RedirectResponse(url="/dashboard", status_code=302)
-    return TR(request, "enforcer/reports.html", {"role": "admin", "citations": citations_db})
+    # Reports moved to the LTFRB and cooperative accounts; old bookmarks land on the dashboard.
+    return RedirectResponse(url="/dashboard", status_code=302)
 
 # ==========================================
 # ENFORCER ROUTES
@@ -1240,57 +1782,215 @@ async def admin_reports(request: Request):
 @app.get("/intercepts", response_class=HTMLResponse)
 async def intercepts(request: Request):
     if not is_logged_in(request): return RedirectResponse(url="/login", status_code=302)
-    if get_role(request) not in ('admin', 'ltfrb', 'cooperative'): return RedirectResponse(url="/dashboard", status_code=302)
-    violators = [p for p in puv_database if p['passengers'] > p['capacity'] or p.get('temp', 0) >= 37.5]
+    if get_role(request) not in ('ltfrb', 'cooperative'): return RedirectResponse(url="/dashboard", status_code=302)
+    violators = [p for p in puv_database if p['passengers'] > p['capacity'] or p.get('temp', 0) >= HOT_C]
     stats     = compute_puv_stats()
-    return TR(request, "intercepts.html", {"role": get_role(request), "puvs": violators, "stats": stats})
+    return TR(request, "intercepts.html", {"role": get_role(request), "puvs": violators, "stats": stats,
+                                           "officers": field_officers()})
 
 @app.get("/citations", response_class=HTMLResponse)
 async def citations(request: Request):
     if get_role(request) != 'ltfrb': return RedirectResponse(url="/dashboard", status_code=302)
     return TR(request, "enforcer/citations.html", {"role": "ltfrb", "citations": citations_db})
 
+# ==========================================
+# REPORTS: LTFRB regulatory reports, cooperative reports, and the system admin's global reports
+# ==========================================
+REPORT_ROLES = ("ltfrb", "cooperative", "admin")
+
+def report_scope(request: Request) -> dict:
+    """Everything a report may use, already limited to this account: the LTFRB sees every
+    operator, a cooperative only its own vehicles and what happened to them."""
+    role     = get_role(request)
+    username = request.session.get("username", "")
+    if role == "cooperative":
+        puvs   = get_coop_puvs(username)
+        plates = {(p.get("plate") or "").upper() for p in puvs}
+        cits   = [c for c in citations_db if (c.get("plate") or "").upper() in plates]
+        reps   = [c for c in complaints_db if (c.get("plate") or "").upper() in plates]
+        u      = users.get(username, {})
+        org    = u.get("organization") or u.get("full_name") or username
+    else:
+        puvs, cits, reps, org = puv_database, citations_db, complaints_db, "All operators"
+    now_ts = int(time.time())
+    rows = []
+    for p in puvs:
+        _normalize_puv(p)
+        rows.append(dict(p, sensor=sensor_state(p, now_ts)))
+    names = {k: {"full_name": v.get("full_name", ""), "role": v.get("role", "")} for k, v in users.items()
+             if v.get("role") in ("enforcer", "ltfrb")}      # officer names only
+    return {"role": role, "org": org, "puvs": rows, "citations": list(cits), "complaints": list(reps),
+            "users": names, "now": datetime.datetime.now(PH_TZ).replace(tzinfo=None)}
+
+def _report_params(request: Request) -> dict:
+    keys = ("range", "from", "to", "plate", "company", "cit_status", "action", "pr_status", "pr_type", "show", "min_incidents")
+    return {k: clean_text(request.query_params.get(k, ""), 80) for k in keys}
+
+def _reports_page(request: Request, role: str):
+    scope = report_scope(request)
+    kinds = report_engine.reports_for(role)
+    plates = sorted({p.get("plate", "") for p in scope["puvs"] if p.get("plate")})
+    companies = sorted({p.get("company", "") for p in scope["puvs"] if p.get("company")}) if role in ("ltfrb", "admin") else []
+    today = scope["now"].date()
+    return TR(request, "reports.html", {
+        "role": role, "kinds": kinds, "plates": plates, "companies": companies,
+        "choices": report_engine.FILTER_CHOICES, "org": scope["org"],
+        "today": today.isoformat(), "month_ago": (today - datetime.timedelta(days=29)).isoformat(),
+        "start_kind": request.query_params.get("type", "summary"),
+    })
+
 @app.get("/reports", response_class=HTMLResponse)
-async def reports(request: Request):
+async def ltfrb_reports(request: Request):
     if get_role(request) != 'ltfrb': return RedirectResponse(url="/dashboard", status_code=302)
-    return TR(request, "enforcer/reports.html", {"role": "ltfrb", "citations": citations_db})
+    return _reports_page(request, "ltfrb")
+
+@app.get("/admin/reports", response_class=HTMLResponse)
+async def admin_global_reports(request: Request):
+    if get_role(request) != 'admin': return RedirectResponse(url="/dashboard", status_code=302)
+    return _reports_page(request, "admin")
+
+@app.get("/api/reports")
+async def api_reports(request: Request):
+    """The report as data, for the page's preview."""
+    if get_role(request) not in REPORT_ROLES:
+        return JSONResponse({"error": "Unauthorized"}, status_code=403)
+    kind = clean_text(request.query_params.get("type", "summary"), 30)
+    try:
+        return JSONResponse(report_engine.build_report(kind, report_scope(request), _report_params(request)))
+    except Exception as e:
+        print(f"[reports] {kind} failed: {e}")
+        return JSONResponse({"error": "That report couldn't be made right now. Please try again."}, status_code=500)
+
+@app.get("/reports/download")
+async def download_report(request: Request):
+    """The same report as a PDF or CSV file."""
+    if get_role(request) not in REPORT_ROLES:
+        return RedirectResponse(url="/dashboard", status_code=302)
+    kind = clean_text(request.query_params.get("type", "summary"), 30)
+    fmt  = "csv" if request.query_params.get("format") == "csv" else "pdf"
+    rep  = report_engine.build_report(kind, report_scope(request), _report_params(request))
+    stem = re.sub(r"[^A-Za-z0-9]+", "-", f"MaxSeat {rep['title']} {rep['period']}").strip("-")[:120]
+    try:
+        body = report_engine.render_csv(rep) if fmt == "csv" else report_engine.render_pdf(rep)
+    except Exception as e:
+        print(f"[reports] {fmt} export of {kind} failed: {e}")
+        return HTMLResponse("<p>Sorry, the file couldn't be made right now. Please go back and try again.</p>", status_code=500)
+    log_audit(request.session.get("username", ""), f"REPORT_DOWNLOADED: {rep['title']} ({fmt.upper()})",
+              request.client.host if request.client else "unknown", "blue")
+    media = "text/csv; charset=utf-8" if fmt == "csv" else "application/pdf"
+    return Response(content=body, media_type=media,
+                    headers={"Content-Disposition": f'attachment; filename="{stem}.{fmt}"', "Cache-Control": "no-store"})
+
+# --- LTFRB: Issue Dispatch Order to Field Officer ---
+# An order is saved as a record (kind "dispatch"). While it's open the vehicle also carries it
+# (puv["dispatch"]), so the driver's screen and the officers' app see it without another lookup.
+# It closes when a field officer files an interception for that plate, or when the LTFRB cancels it.
+def field_officers() -> list:
+    """Enforcer accounts an order can go to, on duty first."""
+    order = {"On Duty": 0, "On Break": 1, "Off Duty": 2}
+    rows = [{"username": k, "name": list_name(v) or v.get("full_name") or f"ID {k}",
+             "agency": v.get("agency", ""), "shift": v.get("shift_status") or "On Duty"}
+            for k, v in users.items() if v.get("role") == "enforcer"]
+    return sorted(rows, key=lambda r: (order.get(r["shift"], 3), r["name"].lower()))
+
+def open_dispatch(puv: dict):
+    d = puv.get("dispatch")
+    return d if isinstance(d, dict) and d.get("id") else None
+
+def dispatch_view(rec: dict) -> dict:
+    """A dispatch record ready for a page."""
+    st = rec.get("status", "open")
+    return dict(rec, status_label={"open": "Open", "handled": "Officer responded", "cancelled": "Cancelled"}.get(st, st),
+                tone={"open": "red", "handled": "green", "cancelled": "gray"}.get(st, "gray"),
+                issued_text=report_engine.fmt_when(rec.get("issued_at")),
+                closed_by_name=(list_name(users.get(rec.get("closed_by") or "", {})) or rec.get("closed_by", "")) if rec.get("closed_by") else "",
+                closed_text=report_engine.fmt_when(rec.get("closed_at")) if rec.get("closed_at") else "")
+
+def close_dispatch(puv: dict, status: str, by: str, citation: str = "") -> bool:
+    """Close the vehicle's open order (status handled or cancelled). Returns True if there was one."""
+    d = open_dispatch(puv)
+    if not d:
+        return False
+    rec = db_get_record(d["id"]) or {}
+    if rec and rec.get("status") == "open":
+        rec.update(status=status, closed_at=ph_now_iso(), closed_by=by, citation=citation)
+        db_update_record(d["id"], rec)
+    puv.pop("dispatch", None)
+    db_save_puv(puv["id"], puv)
+    return True
 
 @app.get("/dispatch_orders", response_class=HTMLResponse)
 async def dispatch_orders(request: Request):
     if get_role(request) != 'ltfrb': return RedirectResponse(url="/dashboard", status_code=302)
-    violators = [p for p in puv_database if p['passengers'] > p['capacity'] or p.get('temp', 0) >= 37.5]
-    return TR(request, "enforcer/dispatch_order.html", {"role": "ltfrb", "puvs": violators})
+    compute_puv_stats()
+    needing = [p for p in puv_database if (p['is_violator'] or p['is_overheating']) and not open_dispatch(p)]
+    records = [dispatch_view(r) for r in db_load_records("dispatch", limit=150)]
+    return TR(request, "enforcer/dispatch_order.html", {
+        "role": "ltfrb", "needing": needing, "officers": field_officers(),
+        "open_orders": [r for r in records if r.get("status") == "open"],
+        "closed_orders": [r for r in records if r.get("status") != "open"][:60],
+    })
 
-@app.get("/interception_status", response_class=HTMLResponse)
+@app.post("/api/ltfrb/dispatch")
+async def ltfrb_issue_dispatch(request: Request):
+    if get_role(request) != 'ltfrb':
+        return JSONResponse({"success": False, "error": "Only LTFRB admins send dispatch orders."}, status_code=403)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    pid = _as_int(data.get("puv_id"), None)
+    puv = next((p for p in puv_database if p.get("id") == pid), None)
+    if not puv:
+        return JSONResponse({"success": False, "error": "Vehicle not found."})
+    if open_dispatch(puv):
+        return JSONResponse({"success": False, "error": f"{puv['plate']} already has an open dispatch order."})
+    officer = clean_text(data.get("officer", ""), 60)
+    if officer and users.get(officer, {}).get("role") != "enforcer":
+        return JSONResponse({"success": False, "error": "Pick a field officer from the list."})
+    note = clean_text(data.get("note", ""), 300)
+    _normalize_puv(puv)
+    pax, cap, temp = puv["passengers"], puv["capacity"], puv.get("temp", 0)
+    me = request.session.get('username', 'ltfrb')
+    officer_name = (list_name(users[officer]) or f"ID {officer}") if officer else "Any field officer on duty"
+    rec = {"plate": puv["plate"], "company": puv.get("company", ""), "coop_owner": puv.get("coop_owner", ""),
+           "driver": puv.get("driver", ""), "status": "open", "issued_at": ph_now_iso(), "issued_by": me,
+           "issued_by_name": list_name(users.get(me, {})) or me, "officer": officer, "officer_name": officer_name,
+           "note": note, "passengers": pax, "capacity": cap, "temp": temp, "loc_name": puv.get("loc_name", ""),
+           "lat": puv.get("lat"), "lng": puv.get("lng"),
+           "violations": [v for v, hit in (("OVERLOAD", pax > cap > 0), ("THERMAL", temp >= HOT_C)) if hit]}
+    rec_id = db_add_records([("dispatch", puv["id"], time.time(), rec)])[0]
+    puv["dispatch"] = {"id": rec_id, "at": rec["issued_at"], "officer": officer, "officer_name": officer_name, "note": note}
+    db_save_puv(puv["id"], puv)
+    log_audit(me, f"DISPATCH_ISSUED: {puv['plate']} · {officer_name}", request.client.host if request.client else "unknown", "red")
+    await notify_data_changed("dispatch", puv["id"])
+    return JSONResponse({"success": True, "id": rec_id, "plate": puv["plate"], "officer_name": officer_name})
+
+@app.post("/api/ltfrb/dispatch/{order_id}/cancel")
+async def ltfrb_cancel_dispatch(order_id: int, request: Request):
+    if get_role(request) != 'ltfrb':
+        return JSONResponse({"success": False, "error": "Only LTFRB admins cancel dispatch orders."}, status_code=403)
+    rec = db_get_record(order_id)
+    if not rec or rec.get("kind") != "dispatch":
+        return JSONResponse({"success": False, "error": "Order not found."}, status_code=404)
+    if rec.get("status") != "open":
+        return JSONResponse({"success": False, "error": "This order is already closed."})
+    me = request.session.get('username', 'ltfrb')
+    puv = next((p for p in puv_database if str(p.get("id")) == str(rec.get("ref"))), None)
+    if puv and (open_dispatch(puv) or {}).get("id") == rec["id"]:
+        close_dispatch(puv, "cancelled", me)
+    else:                                      # vehicle removed since: just close the record
+        rec.update(status="cancelled", closed_at=ph_now_iso(), closed_by=me)
+        db_update_record(rec["id"], rec)
+    log_audit(me, f"DISPATCH_CANCELLED: {rec.get('plate', '')}", request.client.host if request.client else "unknown", "blue")
+    await notify_data_changed("dispatch", rec.get("ref"))
+    return JSONResponse({"success": True})
+
+@app.get("/interception_status")
 async def interception_status(request: Request):
-    if get_role(request) != 'ltfrb': return RedirectResponse(url="/dashboard", status_code=302)
-    violators = [p for p in puv_database if p['passengers'] > p['capacity'] or p.get('temp', 0) >= 37.5]
-    return TR(request, "enforcer/interception_status.html", {"role": "ltfrb", "puvs": violators, "messages": get_flash(request)})
-
-@app.post("/submit_interception")
-async def submit_interception(
-    request: Request,
-    plate:  str = Form(...),
-    action: str = Form(...),
-    notes:  str = Form(...)
-):
-    if get_role(request) != 'ltfrb': return RedirectResponse(url="/login", status_code=302)
-    plate, notes = clean_text(plate, 20), clean_text(notes, 1000)
-    citation = {
-        "serial":  f"CT-{len(citations_db)+1:04d}-X",
-        "plate":   plate,
-        "company": next((p['company'] for p in puv_database if p['plate'] == plate), "Unknown"),
-        "officer": request.session.get('username', 'Officer'),
-        "fine":    "₱5,000.00" if action == "ticket" else "₱0.00",
-        "status":  "PENDING" if action == "ticket" else "RESOLVED",
-        "date":    datetime.date.today().isoformat()
-    }
-    citations_db.append(citation)
-    db_append_citation(citation)
-    log_audit(request.session.get('username', 'enforcer'), "INTERCEPTION_LOGGED", request.client.host if request.client else "unknown", "red")
-    await notify_data_changed("citations")
-    flash(request, f"Interception report for {plate} submitted successfully.")
-    return RedirectResponse(url="/interception_status", status_code=302)
+    # Submit Interception Status belongs to the field officer (mobile app). Old links land on Dispatch.
+    return RedirectResponse(url="/dispatch_orders" if get_role(request) == 'ltfrb' else "/dashboard", status_code=302)
 
 # ==========================================
 # COOPERATIVE ROUTES
@@ -1305,28 +2005,11 @@ def assignable_drivers(coop_username: str) -> dict:
             and v.get("coop_owner") in (None, "", coop_username)}
     return dict(sorted(pool.items(), key=lambda kv: (list_name(kv[1]) or kv[0]).lower()))
 
-# --- LTFRB: enforcer accounts (enforcers sign in on the mobile app) ---
-@app.get("/ltfrb/enforcers", response_class=HTMLResponse)
-async def ltfrb_enforcers(request: Request):
-    if get_role(request) != 'ltfrb': return RedirectResponse(url="/dashboard", status_code=302)
-    enforcers = sorted(((k, v) for k, v in users.items() if v.get("role") == "enforcer"),
-                       key=lambda kv: (list_name(kv[1]) or kv[0]).lower())
-    confirmed = {k for k, v in enforcers if mobile_is_confirmed(v)}
-    pending   = {k for k, v in enforcers if any(enforcer_setup(v).values())}
-    return TR(request, "enforcer/enforcers.html", {"role": "ltfrb", "enforcers": enforcers,
-                                                   "confirmed": confirmed, "pending": pending})
-
-@app.post("/api/ltfrb/enforcers")
-async def ltfrb_create_enforcer(request: Request):
-    if get_role(request) != 'ltfrb':
-        return JSONResponse({"success": False, "error": "Only LTFRB admins can create enforcer accounts."}, status_code=403)
-    try:
-        data = await request.json()
-    except Exception:
-        data = {}
-    data = data if isinstance(data, dict) else {}
-    # "username" (the ID number) may be typed in; left empty, the system gives the next one
-    return await create_account(request, data, "enforcer", request.session.get('username', 'ltfrb'))
+# Old links to the separate enforcer page: enforcers are on Users & accounts now
+@app.get("/enforcers")
+@app.get("/ltfrb/enforcers")
+async def old_enforcers_link(request: Request):
+    return RedirectResponse(url="/user_management" if get_role(request) == 'admin' else "/dashboard", status_code=302)
 
 # --- CO-OPS: their own driver accounts ---
 @app.post("/api/coop/drivers")
@@ -1390,28 +2073,12 @@ async def coop_violations(request: Request):
 @app.get("/coop/reports", response_class=HTMLResponse)
 async def coop_reports(request: Request):
     if get_role(request) != 'cooperative': return RedirectResponse(url="/dashboard", status_code=302)
-    username    = request.session.get('username')
-    coop_puvs   = get_coop_puvs(username)
-    coop_plates = {p['plate'] for p in coop_puvs}
-    coop_cits   = [c for c in citations_db if c.get('plate') in coop_plates]
-    stats = compute_puv_stats_for(coop_puvs)
-    return TR(request, "cooperative/reports.html", {"role": "cooperative", "citations": coop_cits, "puvs": coop_puvs, "stats": stats})
+    return _reports_page(request, "cooperative")
 
 @app.post("/api/coop/update_capacity")
 async def coop_update_capacity(request: Request):
-    if get_role(request) != 'cooperative':
-        return JSONResponse({"success": False, "error": "Unauthorized"}, status_code=403)
-    data         = await request.json()
-    puv_id       = data.get("puv_id")
-    new_capacity = _as_int(data.get("capacity"), 0)
-    puv = _puv_for_role(request, puv_id)
-    if puv and 0 < new_capacity <= 100:
-        puv['capacity'] = int(new_capacity)
-        db_save_puv(puv['id'], puv)
-        log_audit(request.session.get('username', 'cooperative'), "CAPACITY_UPDATED", request.client.host if request.client else "unknown", "blue")
-        await notify_data_changed("fleet", puv['id'])
-        return JSONResponse({"success": True, "plate": puv['plate'], "capacity": puv['capacity']})
-    return JSONResponse({"success": False, "error": "Vehicle not found or invalid capacity."})
+    """Same as /api/coop/request_capacity: the new limit waits for LTFRB approval."""
+    return await coop_request_capacity(request)
 
 @app.post("/api/coop/update_driver")
 async def coop_update_driver(request: Request):
@@ -1842,7 +2509,8 @@ def get_mobile_user(request: Request):
     if not username:
         return None
     user = users.get(username)
-    if getattr(request.state, "users_fresh", False) and (not user or user.get("role") != "enforcer"):
+    if getattr(request.state, "users_fresh", False) and (not user or user.get("role") != "enforcer"
+                                                         or access_block(username, user)):
         return None                       # account deleted or changed
     return {"username": username, **(user or {})}
 
@@ -1853,7 +2521,7 @@ async def mobile_login(request: Request):
     password = data.get("password", "")
     user, err = check_password_login("mobile", username, password if isinstance(password, str) else "", "enforcer")
     if not user:
-        return JSONResponse({"success": False, "error": err or "Invalid credentials."}, status_code=429 if err else 401)
+        return JSONResponse({"success": False, "error": err or "Invalid credentials."}, status_code=(429 if err == LOCKED_MSG else 403) if err else 401)
     for t, u in list(mobile_tokens.items()):
         if u == username:
             del mobile_tokens[t]
@@ -1995,7 +2663,7 @@ async def mobile_password(request: Request):
 
 @app.post("/api/mobile/shift")
 async def mobile_shift(request: Request):
-    """On duty, on break or off duty. LTFRB sees it on the Enforcer accounts page."""
+    """On duty, on break or off duty. Shown on Users & accounts and when the LTFRB picks an officer."""
     username, user = _enforcer_account(request)
     if not username:
         return user
@@ -2064,11 +2732,11 @@ async def mobile_dispatch(request: Request):
                 "detail":  f"{p['passengers']}/{p['capacity']} passengers, over the legal limit",
                 "severity": "critical",
             })
-        if p.get("temp", 0) >= 37.5:
+        if p.get("temp", 0) >= HOT_C:
             violations.append({
                 "type":    "THERMAL",
                 "label":   "Thermal alert",
-                "detail":  f"Cabin temperature at {p['temp']}°C, above the 37.5°C limit",
+                "detail":  f"Cabin temperature at {p['temp']}°C, above the {HOT_C:g}°C limit",
                 "severity": "warning",
             })
         if violations:
@@ -2088,8 +2756,12 @@ async def mobile_dispatch(request: Request):
                 "last_update": p.get("last_update", "—"),
                 "schedule":    p.get("schedule", "—"),
                 "violations":  violations,
+                "ltfrb_order": open_dispatch(p),      # the LTFRB's dispatch order for this vehicle, or null
             })
-    return JSONResponse({"success": True, "dispatch_orders": orders, "total": len(orders)})
+    issued = [dict(open_dispatch(p), puv_id=p["id"], plate=p["plate"], company=p.get("company", ""),
+                   loc_name=p.get("loc_name", ""), lat=p.get("lat"), lng=p.get("lng"))
+              for p in puv_database if open_dispatch(p)]
+    return JSONResponse({"success": True, "dispatch_orders": orders, "total": len(orders), "ltfrb_orders": issued})
 
 @app.post("/api/mobile/intercept")
 async def mobile_intercept(request: Request):
@@ -2124,10 +2796,12 @@ async def mobile_intercept(request: Request):
         "passengers": puv.get("passengers"), "capacity": puv.get("capacity"),
         "temp":       puv.get("temp"),       "loc_name": puv.get("loc_name", ""),
         "violations": [v for v, hit in (("OVERLOAD", (puv.get("passengers") or 0) > (puv.get("capacity") or 0) > 0),
-                                        ("THERMAL",  (puv.get("temp") or 0) >= 37.5)) if hit],
+                                        ("THERMAL",  (puv.get("temp") or 0) >= HOT_C)) if hit],
     }
     citations_db.append(citation)
     db_append_citation(citation)
+    if puv:
+        close_dispatch(puv, "handled", mobile_user["username"], serial)   # the order this answers, if any
     log_audit(mobile_user["username"], f"MOBILE_INTERCEPT: {plate} · {action.upper()}", request.client.host if request.client else "unknown", "red")
     await notify_data_changed("citations")
     return JSONResponse({
@@ -2153,7 +2827,8 @@ def get_passenger_user(request: Request):
     if not data:
         return None
     u = users.get(data.get("username"))
-    if getattr(request.state, "users_fresh", False) and (not u or u.get("role") != "passenger"):
+    if getattr(request.state, "users_fresh", False) and (not u or u.get("role") != "passenger"
+                                                         or access_block(data.get("username"), u)):
         return None                       # account was deleted
     return data
 
@@ -2228,7 +2903,7 @@ async def passenger_login(request: Request):
         username = username.lower()
     user, err = check_password_login("passenger", username, password if isinstance(password, str) else "", "passenger")
     if not user:
-        return JSONResponse({"error": err or "Invalid credentials."}, status_code=429 if err else 401)
+        return JSONResponse({"error": err or "Invalid credentials."}, status_code=(429 if err == LOCKED_MSG else 403) if err else 401)
     token = secrets.token_hex(32)
     passenger_tokens[token] = {
         "username":  username,
@@ -2277,7 +2952,7 @@ async def passenger_list_puvs(request: Request):
             "load_pct":    load_pct,
             "overloaded":  overloaded,
             "temp":        puv["temp"],
-            "hot":         puv["temp"] >= 37.5,
+            "hot":         puv["temp"] >= HOT_C,
             "loc_name":    puv.get("loc_name", "—"),
             "last_update": puv.get("last_update", "—"),
             "lat":         puv["lat"],
@@ -2298,7 +2973,7 @@ async def passenger_puv_detail(plate: str, request: Request):
     _normalize_puv(puv)
     load_pct   = round((puv["passengers"] / puv["capacity"]) * 100) if puv["capacity"] else 0
     overloaded = puv["passengers"] > puv["capacity"]
-    hot        = puv["temp"] >= 37.5
+    hot        = puv["temp"] >= HOT_C
     return JSONResponse({
         "puv_id":      puv["id"],
         "plate":       puv["plate"],
@@ -2387,8 +3062,8 @@ REPORT_TYPES = {
     "other":    "Other violation",
 }
 REPORT_STATUSES = ("open", "reviewed", "resolved")
-REPORT_VIEWERS  = ("admin", "ltfrb", "cooperative")
-REPORT_EDITORS  = ("admin", "ltfrb")
+REPORT_VIEWERS  = ("ltfrb", "cooperative")   # system admins don't handle passenger reports
+REPORT_EDITORS  = ("ltfrb",)
 
 
 def ph_now_iso() -> str:
@@ -2572,7 +3247,7 @@ async def passenger_change_password(request: Request):
 @app.get("/api/next_id")
 async def next_id(role: str, request: Request):
     me = get_role(request)
-    if not ((me == 'admin' and role in ADMIN_CREATES) or (me == 'ltfrb' and role == 'enforcer')
+    if not ((me == 'admin' and role in ADMIN_CREATES)
             or (me == 'cooperative' and role == 'driver')):
         return JSONResponse({"error": "Unauthorized"}, status_code=403)
     return JSONResponse({"next_id": next_account_id(role)})
@@ -2719,6 +3394,7 @@ async def coop_add_vehicle(request: Request):
         "passengers":        0,
         "capacity":          capacity,
         "standing_capacity": max(0, min(100, _as_int(data.get("standing_capacity", 0), 0))),
+        "seat_status":       "pending",     # used right away, and sent to the LTFRB to check
         "loc_name":          "CDO · Not yet tracked",
         "lat":               8.4822,
         "lng":               124.6472,
@@ -2736,6 +3412,7 @@ async def coop_add_vehicle(request: Request):
         "franchise_no":      data.get("franchise_no", ""),
         "color_coding":      data.get("color_coding", ""),
     }
+    seat_request(new_puv, new_puv["capacity"], new_puv["standing_capacity"], coop_username)
     puv_database.append(new_puv)
     db_save_puv(new_id, new_puv)
     # Assign to driver record
@@ -2752,34 +3429,108 @@ async def coop_add_vehicle(request: Request):
     return JSONResponse({"success": True, "plate": plate, "id": new_id})
 
 
+# --- SEATING SETUP: the cooperative sets it, the LTFRB checks and approves it ---
+def seat_state(puv: dict) -> str:
+    """approved, pending (waiting for the LTFRB) or rejected. Vehicles from before this
+    check existed count as approved."""
+    st = puv.get("seat_status") or "approved"
+    return st if st in ("approved", "pending", "rejected") else "approved"
+
+def seat_request(puv: dict, seated: int, standing: int, by: str) -> dict:
+    """Save a new seating setup on the vehicle as waiting for the LTFRB. The limit in use doesn't
+    change until it's approved. A new request replaces one that's still waiting."""
+    puv["pending_capacity"] = {"seated": int(seated), "standing": int(standing), "total": int(seated) + int(standing),
+                               "at": ph_now_iso(), "by": by}
+    puv.pop("seat_note", None)
+    return puv["pending_capacity"]
+
 @app.post("/api/coop/request_capacity")
 async def coop_request_capacity(request: Request):
     if get_role(request) != 'cooperative':
         return JSONResponse({"success": False, "error": "Unauthorized"}, status_code=403)
-    data         = await request.json()
-    puv_id       = data.get("puv_id")
-    new_capacity = _as_int(data.get("capacity"), 0)
-    puv = _puv_for_role(request, puv_id)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    puv = _puv_for_role(request, data.get("puv_id"))
     if not puv:
         return JSONResponse({"success": False, "error": "Vehicle not found."})
-    if not 0 < new_capacity <= 100:
-        return JSONResponse({"success": False, "error": "Invalid capacity value."})
-    standing = max(0, min(100, _as_int(data.get("standing_capacity", 0), 0)))
-    # Store as pending — not applied until LTFRB approves
-    puv['pending_capacity'] = {
-        "seated":   int(new_capacity),
-        "standing": standing,
-        "total":    int(new_capacity) + standing
-    }
+    seated = _as_int(data.get("capacity"), 0)
+    if not 0 < seated <= 100:
+        return JSONResponse({"success": False, "error": "Seated capacity must be from 1 to 100."})
+    standing_in = data.get("standing_capacity")
+    standing = puv.get("standing_capacity", 0) if standing_in in (None, "") else _as_int(standing_in, -1)
+    if not 0 <= standing <= 100:
+        return JSONResponse({"success": False, "error": "Standing allowance must be from 0 to 100."})
+    me = request.session.get('username', 'cooperative')
+    pending = seat_request(puv, seated, standing, me)
     db_save_puv(puv['id'], puv)
-    log_audit(
-        request.session.get('username', 'cooperative'),
-        f"CAPACITY_REQUEST: {puv['plate']} · {new_capacity} seated + {standing} standing (Pending LTFRB)",
-        request.client.host if request.client else "unknown",
-        "blue"
-    )
+    log_audit(me, f"CAPACITY_REQUEST: {puv['plate']} · {seated} seated + {standing} standing (waiting for LTFRB)",
+              request.client.host if request.client else "unknown", "blue")
     await notify_data_changed("fleet", puv['id'])
-    return JSONResponse({"success": True, "plate": puv['plate'], "pending_capacity": puv['pending_capacity']})
+    return JSONResponse({"success": True, "pending": True, "plate": puv['plate'], "pending_capacity": pending,
+                         "message": f"Sent to the LTFRB. {puv['plate']} keeps its current limit until they approve it."})
+
+# --- LTFRB: Validate and Approve Seat Configuration ---
+@app.get("/ltfrb/seating", response_class=HTMLResponse)
+async def ltfrb_seating(request: Request):
+    if get_role(request) != 'ltfrb': return RedirectResponse(url="/dashboard", status_code=302)
+    waiting = []
+    for p in puv_database:
+        if isinstance(p.get("pending_capacity"), dict):
+            owner = users.get(p.get("coop_owner") or "", {})
+            waiting.append(dict(p, owner_name=owner.get("organization") or p.get("company", ""),
+                                sent_by=list_name(users.get(p["pending_capacity"].get("by") or "", {})) or p["pending_capacity"].get("by", ""),
+                                is_new=seat_state(p) == "pending"))
+    waiting.sort(key=lambda x: x["pending_capacity"].get("at") or "")
+    decided = db_load_records("seat", limit=60)
+    return TR(request, "enforcer/seat_approvals.html", {"role": "ltfrb", "waiting": waiting, "decided": decided})
+
+@app.post("/api/ltfrb/seating")
+async def ltfrb_decide_seating(request: Request):
+    if get_role(request) != 'ltfrb':
+        return JSONResponse({"success": False, "error": "Only LTFRB admins approve seating setups."}, status_code=403)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    pid = _as_int(data.get("puv_id"), None)
+    puv = next((p for p in puv_database if p.get("id") == pid), None)
+    pending = (puv or {}).get("pending_capacity")
+    if not puv or not isinstance(pending, dict):
+        return JSONResponse({"success": False, "error": "This request was already handled. Refresh the page."})
+    decision = data.get("decision")
+    reason = clean_text(data.get("reason", ""), 300)
+    if decision not in ("approve", "reject"):
+        return JSONResponse({"success": False, "error": "Pick Approve or Turn down."})
+    if decision == "reject" and not reason:
+        return JSONResponse({"success": False, "error": "Please give a reason so the cooperative knows what to fix."})
+    me = request.session.get('username', 'ltfrb')
+    old = {"seated": puv.get("capacity", 0), "standing": puv.get("standing_capacity", 0)}
+    if decision == "approve":
+        puv["capacity"], puv["standing_capacity"] = int(pending["seated"]), int(pending["standing"])
+        puv["seat_status"] = "approved"
+        puv.pop("seat_note", None)
+    else:
+        if seat_state(puv) == "pending":          # a new vehicle's first setup was turned down
+            puv["seat_status"] = "rejected"
+        puv["seat_note"] = reason
+    puv["seat_checked"] = {"at": ph_now_iso(), "by": me, "decision": decision}
+    puv.pop("pending_capacity", None)
+    db_save_puv(puv["id"], puv)
+    db_add_records([("seat", puv["id"], time.time(), {
+        "plate": puv.get("plate"), "company": puv.get("company"), "coop_owner": puv.get("coop_owner", ""),
+        "decision": decision, "reason": reason, "by": me, "by_name": list_name(users.get(me, {})) or me,
+        "requested": {k: pending.get(k) for k in ("seated", "standing", "total")},
+        "requested_at": pending.get("at"), "requested_by": pending.get("by"), "before": old,
+    })])
+    word = "SEAT_APPROVED" if decision == "approve" else "SEAT_REJECTED"
+    log_audit(me, f"{word}: {puv['plate']} · {pending['seated']} seated + {pending['standing']} standing",
+              request.client.host if request.client else "unknown", "green" if decision == "approve" else "red")
+    await notify_data_changed("fleet", puv["id"])
+    return JSONResponse({"success": True, "plate": puv["plate"], "decision": decision})
 
 # --- SENSOR APIs ---
 PH_TZ = datetime.timezone(datetime.timedelta(hours=8))   # Philippine time (Vercel runs in UTC)
@@ -2836,6 +3587,7 @@ def apply_sensor_update(payload: dict):
     if not puv:
         return None
     _normalize_puv(puv)
+    before = {k: puv.get(k) for k in ("device_ts", "passengers", "temp", "lat", "lng", "is_violator", "is_overheating")}
     # Coerce values so a sensor sending "12" or null can't break page rendering later
     if "passengers" in payload:
         puv['passengers'] = max(0, _as_int(payload["passengers"], puv.get('passengers', 0)))
@@ -2857,9 +3609,51 @@ def apply_sensor_update(payload: dict):
     puv['device_ts']      = int(time.time())     # the counter is online: shown on the driver dashboard
     puv['last_update']    = _stamp_now()
     puv['is_violator']    = puv['passengers'] > puv['capacity']
-    puv['is_overheating'] = puv.get('temp', 0) >= 37.5
+    puv['is_overheating'] = puv.get('temp', 0) >= HOT_C
+    logs = vehicle_log_rows(puv, before, bool(coords))
     db_save_puv(puv['id'], puv)
+    try:
+        db_add_records(logs)
+        if logs and secrets.randbelow(400) == 0:      # now and then, drop logs older than 60 days
+            db_prune_records(("status", "reading", "gnss"), time.time() - 60 * 86400)
+    except Exception as e:
+        print(f"[logs] not saved for {puv.get('plate')}: {e}")   # a log never blocks the reading itself
     return puv
+
+# --- VEHICLE LOGS (status, sensor readings, GPS, driver shifts) ---
+LOG_EVERY_S = 60       # an unchanged reading or position is still saved once a minute
+
+def vehicle_log_rows(puv: dict, before: dict, new_fix: bool) -> list:
+    """What this reading adds to the vehicle's logs, as rows for db_add_records.
+    Also starts a new driver shift when the sensor box comes back after being off.
+    A shift is the time the sensor box keeps sending readings with a driver assigned."""
+    now, pid, rows = time.time(), puv["id"], []
+    last = before.get("device_ts")
+    who = {"driver": puv.get("username") or "", "driver_name": puv.get("driver") or "Unassigned"}
+    if not last or now - last > DEVICE_ONLINE_S:
+        if last:
+            rows.append(("status", pid, last, {"event": "offline", "plate": puv.get("plate"),
+                                               **{"driver": puv.get("shift_driver", ""), "driver_name": puv.get("shift_driver_name", "")}}))
+        rows.append(("status", pid, now, {"event": "online", "plate": puv.get("plate"), **who}))
+        puv["shift_start"], puv["shift_driver"], puv["shift_driver_name"] = int(now), who["driver"], who["driver_name"]
+    pax, cap, temp = puv.get("passengers", 0), puv.get("capacity", 0), puv.get("temp", 0)
+    if bool(puv["is_violator"]) != bool(before.get("is_violator")):
+        rows.append(("status", pid, now, {"event": "overload_start" if puv["is_violator"] else "overload_end",
+                                          "plate": puv.get("plate"), "passengers": pax, "capacity": cap, **who}))
+    if bool(puv["is_overheating"]) != bool(before.get("is_overheating")):
+        rows.append(("status", pid, now, {"event": "heat_start" if puv["is_overheating"] else "heat_end",
+                                          "plate": puv.get("plate"), "temp": temp, **who}))
+    if (pax != before.get("passengers") or round(temp or 0) != round(before.get("temp") or 0)
+            or now - (puv.get("log_reading_ts") or 0) >= LOG_EVERY_S):
+        rows.append(("reading", pid, now, {"plate": puv.get("plate"), "passengers": pax, "capacity": cap,
+                                           "temp": temp, "humidity": puv.get("humidity"), **who}))
+        puv["log_reading_ts"] = int(now)
+    if new_fix and ((puv.get("lat"), puv.get("lng")) != (before.get("lat"), before.get("lng"))
+                    or now - (puv.get("log_gnss_ts") or 0) >= LOG_EVERY_S):
+        rows.append(("gnss", pid, now, {"plate": puv.get("plate"), "lat": puv.get("lat"), "lng": puv.get("lng"),
+                                        "speed": puv.get("speed", ""), "loc_name": puv.get("loc_name", "")}))
+        puv["log_gnss_ts"] = int(now)
+    return rows
 
 @app.post("/api/sensor")
 async def sensor_post(request: Request):
@@ -2956,4 +3750,4 @@ async def websocket_endpoint(websocket: WebSocket):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("main:app", host="127.0.0.1", port=8000, reload=True)
+    uvicorn.run("main:app", host="127.0.0.1", port=8000, reload=True)

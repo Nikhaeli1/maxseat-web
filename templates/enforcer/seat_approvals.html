@@ -1,0 +1,124 @@
+{% extends "layout.html" %}
+{% block content %}
+{% from "_easy.html" import easy_styles, steps with context %}
+{{ easy_styles() }}
+<style>
+  .sa-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(340px, 1fr)); gap:16px; margin-bottom:24px; }
+  .sa-card { background:var(--card-bg); border:1px solid var(--border-color); border-left:4px solid var(--mango-soft); border-radius:var(--radius-lg); padding:20px 22px; display:flex; flex-direction:column; gap:14px; }
+  .sa-plate { font-size:19px; font-weight:800; }
+  .sa-co { font-size:13.5px; color:var(--text-muted); }
+  .sa-compare { display:grid; grid-template-columns:1fr auto 1fr; gap:10px; align-items:center; }
+  .sa-box { background:var(--hover-bg); border:1px solid var(--border-color); border-radius:12px; padding:12px 14px; }
+  .sa-box.new { border-color:var(--accent-ink); }
+  .sa-k { font-size:13px; font-weight:700; color:var(--text-muted); }
+  .sa-v { font-size:24px; font-weight:800; font-variant-numeric:tabular-nums; line-height:1.15; }
+  .sa-s { font-size:13px; color:var(--text-muted); }
+  .sa-meta { font-size:13.5px; color:var(--text-muted); }
+  .sa-actions { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .sa-h { font-size:16px; font-weight:800; margin:4px 0 12px; display:flex; align-items:center; gap:8px; }
+  .sa-n { font-size:11.5px; font-weight:700; color:var(--text-muted); background:var(--hover-bg); border:1px solid var(--border-color); border-radius:999px; padding:2px 9px; }
+</style>
+
+<div class="page-row">
+  <div>
+    <h1 class="page-title">Seat approvals</h1>
+    <p class="page-subtitle">Cooperatives send each vehicle's seating setup here for you to check.</p>
+  </div>
+</div>
+
+{{ steps([('Read the request', 'Compare what the vehicle uses now with what the cooperative is asking for.'),
+          ('Check the franchise', 'Make sure the numbers match what the vehicle is allowed to carry.'),
+          ('Approve or turn down', 'Approving changes the limit right away. If you turn it down, write why.')]) }}
+
+<div data-live="seat-waiting">
+  <h2 class="sa-h"><i class="fa-solid fa-hourglass-half" aria-hidden="true"></i> Waiting for you <span class="sa-n">{{ waiting|length }}</span></h2>
+  {% if waiting %}
+  <div class="sa-grid">
+    {% for p in waiting %}
+    {% set q = p.pending_capacity %}
+    {% set seated, standing = p.capacity or 0, p.standing_capacity or 0 %}
+    <div class="sa-card">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
+        <div><div class="sa-plate">{{ p.plate }}</div><div class="sa-co">{{ p.owner_name }}{% if p.vehicle_type %} · {{ p.vehicle_type }}{% endif %}{% if p.franchise_no %} · Franchise {{ p.franchise_no }}{% endif %}</div></div>
+        {% if p.is_new %}<span class="badge badge-blue">New vehicle</span>{% else %}<span class="badge badge-yellow">Change request</span>{% endif %}
+      </div>
+      <div class="sa-compare">
+        <div class="sa-box">
+          <div class="sa-k">{{ 'Using for now' if p.is_new else 'Approved now' }}</div>
+          <div class="sa-v">{{ seated + standing }} <span style="font-size:14px;font-weight:700;">passengers</span></div>
+          <div class="sa-s">{{ seated }} seated + {{ standing }} standing</div>
+        </div>
+        <i class="fa-solid fa-arrow-right" style="color:var(--text-muted);" aria-hidden="true"></i>
+        <div class="sa-box new">
+          <div class="sa-k">Asking for</div>
+          <div class="sa-v">{{ q.total }} <span style="font-size:14px;font-weight:700;">passengers</span></div>
+          <div class="sa-s">{{ q.seated }} seated + {{ q.standing }} standing</div>
+        </div>
+      </div>
+      <div class="sa-meta"><i class="fa-solid fa-clock" aria-hidden="true"></i> Sent {{ q.at | when_text }}{% if p.sent_by %} by {{ p.sent_by }}{% endif %}</div>
+      <div class="sa-actions">
+        <button type="button" class="btn btn-primary" style="justify-content:center;" onclick="seatDecide({{ p.id }}, {{ p.plate|js }}, 'approve', {{ q.seated }}, {{ q.standing }})">
+          <i class="fa-solid fa-check" aria-hidden="true"></i> Approve
+        </button>
+        <button type="button" class="btn btn-outline" style="justify-content:center;" onclick="seatDecide({{ p.id }}, {{ p.plate|js }}, 'reject', {{ q.seated }}, {{ q.standing }})">
+          <i class="fa-solid fa-xmark" aria-hidden="true"></i> Turn down
+        </button>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="card"><div class="empty-state" style="padding:22px 10px;">
+    <i class="fa-solid fa-circle-check" style="color:var(--ok);opacity:1;"></i>
+    <p>Nothing to check. New requests from cooperatives show up here.</p>
+  </div></div>
+  {% endif %}
+</div>
+
+<div data-live="seat-decided">
+  <h2 class="sa-h"><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i> Recent decisions <span class="sa-n">{{ decided|length }}</span></h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>When</th><th>Vehicle</th><th>Setup sent</th><th>Decision</th><th>By</th><th>Reason</th></tr></thead>
+      <tbody>
+        {% for r in decided %}
+        {% set q = r.requested or {} %}
+        <tr>
+          <td>{{ r.ts | ts_text }}</td>
+          <td><div style="font-weight:700;">{{ r.plate }}</div><div style="font-size:12px;color:var(--text-muted);">{{ r.company }}</div></td>
+          <td>{{ q.seated }} seated + {{ q.standing }} standing<div style="font-size:12px;color:var(--text-muted);">{{ q.total }} total</div></td>
+          <td>{% if r.decision == 'approve' %}<span class="badge badge-green">Approved</span>{% else %}<span class="badge badge-red">Turned down</span>{% endif %}</td>
+          <td>{{ r.by_name or r.by }}</td>
+          <td style="max-width:280px;">{{ r.reason or '—' }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6"><div class="empty-state" style="padding:22px 10px;"><i class="fa-solid fa-inbox"></i><p>No decisions yet.</p></div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+async function seatDecide(puvId, plate, decision, seated, standing) {
+  var total = seated + standing;
+  var r = await Swal.fire(decision === 'approve' ? {
+    title: 'Approve ' + plate + '?',
+    text: seated + ' seated + ' + standing + ' standing = ' + total + ' passengers. The new limit applies right away, and the vehicle is flagged when it carries more.',
+    icon: 'question', showCancelButton: true, confirmButtonText: 'Approve', confirmButtonColor: '#2F6F5A'
+  } : {
+    title: 'Turn down ' + plate + '?', text: 'The vehicle keeps the limit it has now. The cooperative sees your reason and can send a new setup.',
+    input: 'text', inputLabel: 'Reason',
+    inputValidator: function (v) { return (v || '').trim() ? null : 'Please give a reason.'; },
+    icon: 'warning', showCancelButton: true, confirmButtonText: 'Turn down', confirmButtonColor: '#2F6F5A'
+  });
+  if (!r.isConfirmed) return;
+  showLoader('Saving...');
+  var res = await fetch('/api/ltfrb/seating', { method: 'POST', headers: {'Content-Type': 'application/json'},
+                       body: JSON.stringify({ puv_id: puvId, decision: decision, reason: decision === 'reject' ? r.value : '' }) });
+  var d = await res.json().catch(function () { return {}; });
+  if (!d.success) { hideLoader(); popAlert('Not saved', d.error || 'Please try again.', 'error'); return; }
+  location.reload();
+}
+</script>
+{% endblock %}

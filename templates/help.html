@@ -1,0 +1,62 @@
+{% extends "layout.html" %}
+{#- "How to use": a plain-language guide to every page this account type has.
+    main.py passes `guide`: a list of {title, icon, href, what, steps[]}. -#}
+{% block content %}
+{% from "_easy.html" import easy_styles with context %}
+{{ easy_styles() }}
+<style>
+  .hu-jump { display:flex; flex-wrap:wrap; gap:8px; margin:-4px 0 22px; }
+  .hu-jump a { display:inline-flex; align-items:center; gap:8px; padding:10px 16px; border-radius:999px; border:1.5px solid var(--border-color);
+               background:var(--card-bg); color:var(--text-main); font-weight:700; font-size:14px; text-decoration:none; }
+  .hu-jump a:hover { background:var(--hover-bg); }
+  .hu-list { display:flex; flex-direction:column; gap:16px; }
+  .hu-card { background:var(--card-bg); border:1px solid var(--border-color); border-radius:var(--radius-lg); padding:22px 24px;
+             display:grid; grid-template-columns:52px minmax(0, 1fr); gap:6px 18px; scroll-margin-top:20px; }
+  .hu-icon { grid-row:span 3; width:52px; height:52px; border-radius:16px; background:var(--primary); color:#14211B;
+             display:flex; align-items:center; justify-content:center; font-size:21px; }
+  .hu-head { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
+  .hu-title { margin:0; font-size:20px; font-weight:800; }
+  .hu-open { display:inline-flex; align-items:center; gap:6px; padding:8px 14px; border-radius:10px; border:1.5px solid var(--border-color);
+             color:var(--accent-ink); font-weight:700; font-size:13.5px; text-decoration:none; }
+  .hu-open:hover { background:var(--hover-bg); }
+  .hu-what { margin:0; font-size:15.5px; line-height:1.6; color:var(--text-muted); }
+  .hu-steps { margin:6px 0 0; padding:0; list-style:none; display:flex; flex-direction:column; gap:10px; counter-reset:hu; }
+  .hu-steps li { display:flex; gap:12px; align-items:flex-start; font-size:15px; line-height:1.55; counter-increment:hu; }
+  .hu-steps li::before { content:counter(hu); flex-shrink:0; width:28px; height:28px; border-radius:50%; background:var(--hover-bg);
+                         border:1.5px solid var(--border-color); display:flex; align-items:center; justify-content:center; font-weight:800; font-size:13.5px; }
+  .hu-tip { margin-top:20px; font-size:14.5px; line-height:1.6; }
+  @media (max-width: 720px) { .hu-card { grid-template-columns:minmax(0, 1fr); } .hu-icon { grid-row:auto; } }
+</style>
+
+<div class="page-row">
+  <div>
+    <h1 class="page-title">How to use</h1>
+    <p class="page-subtitle">{{ intro }}</p>
+  </div>
+</div>
+
+<nav class="hu-jump" aria-label="Jump to a page">
+  {% for g in guide %}<a href="#hu-{{ loop.index }}"><i class="fa-solid {{ g.icon }}" aria-hidden="true"></i> {{ g.title }}</a>{% endfor %}
+</nav>
+
+<div class="hu-list">
+  {% for g in guide %}
+  <section class="hu-card" id="hu-{{ loop.index }}" aria-labelledby="hu-t-{{ loop.index }}">
+    <div class="hu-icon" aria-hidden="true"><i class="fa-solid {{ g.icon }}"></i></div>
+    <div class="hu-head">
+      <h2 class="hu-title" id="hu-t-{{ loop.index }}">{{ g.title }}</h2>
+      {% if g.href %}<a class="hu-open" href="{{ g.href }}" onclick="showLoader('Loading...')">Open this page <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a>{% endif %}
+    </div>
+    <p class="hu-what">{{ g.what }}</p>
+    <ol class="hu-steps">
+      {% for s in g.steps %}<li><span>{{ s }}</span></li>{% endfor %}
+    </ol>
+  </section>
+  {% endfor %}
+</div>
+
+<div class="card hu-tip">
+  <i class="fa-solid fa-circle-info" style="color:var(--accent-ink);margin-right:6px;" aria-hidden="true"></i>
+  Pages update by themselves while you have them open; you don't need to refresh. If something looks wrong or you get stuck, sign out and sign in again, or ask the system admin.
+</div>
+{% endblock %}

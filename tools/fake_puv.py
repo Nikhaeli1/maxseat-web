@@ -9,7 +9,7 @@ passenger count, cabin temperature, humidity, GPS position, speed and place name
 Along the way it plays out the things you want to see in the apps:
   * passengers get on and off at stops
   * one OVERLOAD (more passengers than seats) between Kolambog and downtown
-  * one cabin HEAT alert (37.5 C or more) a little after that
+  * one cabin HEAT alert (27 C or more) a little after that
   * the jeep stops at stops (speed 0) and moves between them
 
 Run it from any computer with Python 3 (nothing to install):
@@ -38,6 +38,8 @@ import sys
 import time
 import urllib.error
 import urllib.request
+
+HOT_C = 27.0   # cabin temperature that counts as too hot (same as the website)
 
 # Bugo -> Igpit along C. M. Recto Avenue (from OpenStreetMap routing), a point every ~120 m
 ROUTE = [
@@ -117,7 +119,7 @@ class Trip:
         self.dwell = 20.0            # seconds left at the current stop
         self.stop_i = 0
         self.passengers = 0
-        self.temp = 31.8
+        self.temp = 24.3
         self.humidity = 68.0
         self.overload_left = 0       # extra passengers squeezed in during the overload part
         self.heat = 0.0              # extra cabin heat during the heat alert part
@@ -201,7 +203,7 @@ class Trip:
             self.heat = min(6.5, self.heat + 0.08 * dt)
         else:
             self.heat = max(0.0, self.heat - 0.06 * dt)
-        target = 31.0 + 0.12 * self.passengers + self.heat
+        target = 23.5 + 0.06 * self.passengers + self.heat
         self.temp += (target - self.temp) * min(1.0, 0.05 * dt) + random.uniform(-0.08, 0.08)
         self.humidity += random.uniform(-0.6, 0.6) + (70 - self.humidity) * 0.02
         self.humidity = max(55.0, min(85.0, self.humidity))
@@ -237,7 +239,7 @@ def main():
     key = a.key or getpass.getpass("Device key (typing is hidden): ").strip()
 
     # First reading: parked at the Bugo terminal. Also tells us the vehicle's seat count.
-    status, info = post(url, key, {"puv_id": a.puv, "passengers": 0, "temp": 31.5, "humidity": 68,
+    status, info = post(url, key, {"puv_id": a.puv, "passengers": 0, "temp": 24.0, "humidity": 68,
                                    "lat": ROUTE[0][0], "lng": ROUTE[0][1], "speed": "0 km/h",
                                    "loc_name": "Bugo"})
     if status == 401:
@@ -265,7 +267,7 @@ def main():
                 flags = []
                 if trip.passengers > capacity:
                     flags.append("OVERLOAD")
-                if trip.temp >= 37.5:
+                if trip.temp >= HOT_C:
                     flags.append("HEAT")
                 print(f"{time.strftime('%H:%M:%S')}  {trip.place()[:38]:38}  "
                       f"{trip.passengers:2d}/{capacity} pax  {trip.temp:4.1f} C  {round(trip.speed):2d} km/h  "

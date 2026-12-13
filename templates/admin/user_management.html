@@ -20,6 +20,12 @@
 .um-pw-ok, .um-pw-pending { font-size:11px; font-weight:700; display:inline-flex; align-items:center; gap:4px; padding:3px 9px; border-radius:7px; }
 .um-pw-ok { color:var(--accent-ink); background:var(--primary-glow); }
 .um-pw-pending { color:#6E5200; background:#FBF3D6; }
+/* three account types in the create panel: LTFRB admin, cooperative, enforcer */
+.cd-seg { grid-template-columns:repeat(3, minmax(0, 1fr)); }
+.cd-seg-thumb { width:calc((100% - 20px) / 3); }
+.cd-seg[data-role="cooperative"] .cd-seg-thumb { transform:translateX(calc(100% + 5px)); }
+.cd-seg[data-role="enforcer"] .cd-seg-thumb { transform:translateX(calc(200% + 10px)); }
+.um-suspended { font-size:12.5px; color:var(--danger-ink); font-weight:700; margin-top:2px; }
 
 </style>
 
@@ -29,11 +35,11 @@
   {'key': 'ltfrb',       'label': 'LTFRB admins',    'tint': 'ltfrb',       'hint': 'Search LTFRB admins',  'empty': 'No LTFRB admins yet.',
    'sub': 'You create LTFRB admin accounts. Their login is texted to them.'},
   {'key': 'enforcer',    'label': 'Field enforcers', 'tint': 'enforcer',    'hint': 'Search enforcers',     'empty': 'No field enforcers yet.',
-   'sub': 'LTFRB admins add field enforcers. You can view or remove any account.'},
+   'sub': 'You create field enforcer accounts. They finish setting up on the mobile app the first time they sign in.'},
   {'key': 'driver',      'label': 'Drivers',         'tint': 'driver',      'hint': 'Search drivers',       'empty': 'No drivers yet.',
    'sub': 'Cooperatives add their drivers. You can view or remove any account.'},
   {'key': 'cooperative', 'label': 'Cooperatives',    'tint': 'cooperative', 'hint': 'Search cooperatives',  'empty': 'No cooperatives yet.',
-   'sub': 'You create cooperative accounts. Their login is texted to them.'},
+   'sub': 'You create cooperative accounts. Suspend one to stop it and its drivers from signing in.'},
   {'key': 'passenger',   'label': 'Passengers',      'tint': 'passenger',   'hint': 'Search passengers',    'empty': 'No passengers yet.',
    'sub': 'Passengers sign up by themselves in the mobile app.'},
 ] %}
@@ -53,6 +59,8 @@
         {% set rkey = u.get('role') %}
         {% set x = extras.get(uname, {}) %}
         {% if rkey == 'passenger' %}{% set pill = ('self', 'Self-registered') %}
+        {% elif rkey == 'cooperative' and x.get('suspended') %}{% set pill = ('pending', 'Suspended') %}
+        {% elif rkey == 'enforcer' and x.get('setup_pending') %}{% set pill = ('pending', 'Setup pending') %}
         {% elif u.get('must_change_password') %}{% set pill = ('pending', 'Reset pending') %}
         {% else %}{% set pill = ('ok', 'Active') %}{% endif %}
         {# the short line under the name: ID plus the one detail people look for first #}
@@ -67,14 +75,18 @@
               {{ fact('Office', u.get('office')) }}
               {{ fact('Position', u.get('position')) }}
             {% elif rkey == 'enforcer' %}
+              {{ fact('Agency', u.get('agency')) }}
               {{ fact('Badge no.', u.get('badge')) }}
               {{ fact('Station', u.get('precinct')) }}
+              {{ fact('Shift', 'Setup pending' if x.get('setup_pending') else (u.get('shift_status') or 'On Duty')) }}
             {% elif rkey == 'driver' %}
               {{ fact('Cooperative', u.get('operator')) }}
               {{ fact('PUV', x.get('puv'), 'Not assigned yet', warn=True) }}
+              {% if x.get('coop_suspended') %}<div class="ub-fact"><dt>Access</dt><dd class="um-suspended">Cooperative suspended, can't sign in</dd></div>{% endif %}
             {% elif rkey == 'cooperative' %}
               {{ fact('Cooperative', u.get('organization')) }}
               <div class="ub-fact"><dt>Fleet</dt><dd>{{ x.get('fleet', 0) }} PUV{{ '' if x.get('fleet', 0) == 1 else 's' }}</dd></div>
+              <div class="ub-fact"><dt>Access</dt><dd>{% if x.get('suspended') %}<span class="um-suspended">Suspended{% if x.get('suspend_reason') %}: {{ x.get('suspend_reason') }}{% endif %}</span>{% else %}Active{% endif %}</dd></div>
             {% endif %}
             {% if rkey != 'admin' %}{{ mobile_fact(u.get('mobile'), x.get('mobile_ok'), rkey == 'passenger') }}{% endif %}
             {{ fact('Email', u.get('email'), 'No email') }}
@@ -88,6 +100,10 @@
             <button type="button" class="ub-btn" onclick="umView({{ uname|js }})"><i class="fa-solid fa-eye" aria-hidden="true"></i> View details</button>
             {% if uname != request.session.get('username') %}
             <button type="button" class="ub-btn ghost" onclick="umResetPassword({{ uname|js }})"><i class="fa-solid fa-rotate" aria-hidden="true"></i> Reset password</button>
+            {% if rkey == 'cooperative' %}
+            <button type="button" class="ub-btn ghost" onclick="umOrgAccess({{ uname|js }}, {{ (u.get('organization') or u.get('full_name') or uname)|js }}, {{ 'false' if x.get('suspended') else 'true' }})">
+              <i class="fa-solid {{ 'fa-unlock' if x.get('suspended') else 'fa-ban' }}" aria-hidden="true"></i> {{ 'Restore access' if x.get('suspended') else 'Suspend access' }}</button>
+            {% endif %}
             <button type="button" class="ub-btn danger" onclick="umDelete({{ uname|js }})"><i class="fa-solid fa-trash" aria-hidden="true"></i> Remove</button>
             {% endif %}
           </div>
@@ -105,6 +121,7 @@
       <span class="cd-seg-thumb" aria-hidden="true"></span>
       <button type="button" data-r="ltfrb" aria-pressed="true" onclick="cdRole('ltfrb')"><i class="fa-solid fa-landmark" aria-hidden="true"></i> LTFRB admin</button>
       <button type="button" data-r="cooperative" aria-pressed="false" onclick="cdRole('cooperative')"><i class="fa-solid fa-building" aria-hidden="true"></i> Cooperative</button>
+      <button type="button" data-r="enforcer" aria-pressed="false" onclick="cdRole('enforcer')"><i class="fa-solid fa-user-shield" aria-hidden="true"></i> Enforcer</button>
     </div>
     <p class="cd-hint" id="cd-hint"></p>
   </div>
@@ -116,25 +133,35 @@
     <div class="cd-fields" id="cd-f-ltfrb">
       <div class="cd-field">
         <label class="cd-label" for="cd-office">Office</label>
-        <input id="cd-office" type="text" placeholder="e.g. LTFRB Region X">
+        <input id="cd-office" type="text">
       </div>
       <div class="cd-field">
         <label class="cd-label" for="cd-lt-position">Position</label>
-        <input id="cd-lt-position" type="text" placeholder="e.g. Enforcement Officer">
+        <input id="cd-lt-position" type="text">
       </div>
     </div>
     <div class="cd-fields" id="cd-f-cooperative" hidden>
       <div class="cd-field">
         <label class="cd-label" for="cd-org">Cooperative name</label>
-        <input id="cd-org" type="text" placeholder="e.g. OROTSCO">
+        <input id="cd-org" type="text">
       </div>
       <div class="cd-field">
         <label class="cd-label" for="cd-co-position">Position</label>
-        <input id="cd-co-position" type="text" placeholder="e.g. General Manager">
+        <input id="cd-co-position" type="text">
       </div>
       <div class="cd-field cd-full">
         <label class="cd-label" for="cd-address">Office address</label>
-        <input id="cd-address" type="text" placeholder="e.g. Bugo, Cagayan de Oro City">
+        <input id="cd-address" type="text">
+      </div>
+    </div>
+    <div class="cd-fields" id="cd-f-enforcer" hidden>
+      <div class="cd-field cd-full">
+        <span class="cd-label" id="cd-agency-label">Agency <span class="cd-opt">(they can change it)</span></span>
+        <div class="cd-chips" role="radiogroup" aria-labelledby="cd-agency-label">
+          {% for a in ['LTFRB', 'RTA', 'LTO', 'PNP'] %}
+          <label class="cd-chip"><input type="radio" name="cd-agency" value="{{ a }}"{% if loop.first %} checked{% endif %}><span>{{ a }}</span></label>
+          {% endfor %}
+        </div>
       </div>
     </div>
     {{ mobile_email('name@ltfrb.gov.ph', False) }}
@@ -145,11 +172,13 @@
 
 
 <script>
-/* The admin creates LTFRB admins and cooperatives only. LTFRB admins add enforcers
-   (/ltfrb/enforcers) and cooperatives add their drivers (/coop/drivers). */
+/* Here the admin creates LTFRB admins, cooperatives and field enforcers. Cooperatives add their
+   own drivers (/coop/drivers). Enforcers fill in their own details on the mobile app. */
 var CD_TEXT = {
-  ltfrb:       { hint: 'LTFRB admins use the LTFRB portal and add the field enforcers.', email: 'name@ltfrb.gov.ph', done: 'LTFRB admin created' },
-  cooperative: { hint: 'Cooperatives manage their own fleet and add their own drivers.',  email: 'office@coop.ph',    done: 'Cooperative created' }
+  ltfrb:       { hint: 'LTFRB admins use the LTFRB portal to send dispatch orders, approve seating and make regulatory reports.', email: 'name@ltfrb.gov.ph', done: 'LTFRB admin created' },
+  cooperative: { hint: 'Cooperatives manage their own fleet and add their own drivers.',  email: 'office@coop.ph',    done: 'Cooperative created' },
+  enforcer:    { hint: 'Name is optional. Enforcers type their own name, mobile number and email on the app the first time they sign in. Nothing is texted.',
+                 email: 'name@ltfrb.gov.ph', done: 'Enforcer added' }
 };
 
 function cdRole(role, instant) {
@@ -159,14 +188,17 @@ function cdRole(role, instant) {
   seg.dataset.role = role;
   seg.querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.r === role ? 'true' : 'false'); });
   accEl('cd-hint').textContent = CD_TEXT[role].hint;
-  accEl('cd-email').placeholder = CD_TEXT[role].email;
-  ['ltfrb', 'cooperative'].forEach(function (r) {
+  ['ltfrb', 'cooperative', 'enforcer'].forEach(function (r) {
     var box = accEl('cd-f-' + r), on = r === role;
     box.hidden = !on;
     if (on && changed && !instant) {
       box.querySelectorAll('.cd-field').forEach(function (f) { f.classList.remove('cd-swap'); void f.offsetWidth; f.classList.add('cd-swap'); });
     }
   });
+  /* enforcers add their own mobile number and email on the app, so nothing is texted */
+  var go = accEl('cd-go'), gt = go && go.querySelector('.cd-go-text');
+  if (go) { go.dataset.idle = role === 'enforcer' ? 'Add enforcer' : 'Create and text login'; if (gt && !go.disabled) gt.textContent = go.dataset.idle; }
+  ['cd-mobile', 'cd-email'].forEach(function (id) { var f = accEl(id); if (f) f.closest('.cd-field').hidden = role === 'enforcer'; });
   if (changed && !instant) cdFetchId();
   cdError('');
 }
@@ -175,17 +207,47 @@ ACC = {
   defaultKey: 'ltfrb',
   endpoint: '/api/create_user',
   idRole: function () { return cd.role; },
-  emailRequired: function () { return true; },
-  onOpen: function () { cdRole(ubKey === 'cooperative' ? 'cooperative' : 'ltfrb', true); },
+  emailRequired: function () { return cd.role !== 'enforcer'; },
+  selfSetup: function () { return cd.role === 'enforcer'; },
+  onOpen: function () { cdRole(ubKey === 'cooperative' || ubKey === 'enforcer' ? ubKey : 'ltfrb', true); },
   collect: function () {
     var f = { role: cd.role };
     if (cd.role === 'ltfrb') { f.office = accVal('cd-office'); f.position = accVal('cd-lt-position'); }
+    else if (cd.role === 'enforcer') { var a = document.querySelector('input[name="cd-agency"]:checked'); f.agency = a ? a.value : ''; }
     else { f.organization = accVal('cd-org'); f.position = accVal('cd-co-position'); f.address = accVal('cd-address'); }
     return { fields: f };
   },
   doneTitle: function () { return CD_TEXT[cd.role].done; },
+  doneLabels: function () { return cd.role === 'enforcer' ? ['Enforcer ID', 'Default password'] : ['Username', 'Password']; },
+  doneSent: function (data) {
+    if (cd.role !== 'enforcer') return loginSentLines(data.notifications);
+    return '<span style="color:var(--text-muted);font-size:13px;"><i class="fa-solid fa-hand-holding"></i> '
+         + 'Give these to them in person. They show as Setup pending until they finish on the app.</span><br>';
+  },
   finishKey: function () { return cd.role; }
 };
+
+async function umOrgAccess(username, name, suspend) {
+  var r = await Swal.fire(suspend ? {
+    titleText: 'Suspend ' + name + '?',
+    text: 'The cooperative and its drivers can\'t sign in until you restore access. They see your reason when they try. Their vehicles keep sending readings.',
+    input: 'text', inputLabel: 'Reason',
+    inputValidator: function (v) { return (v || '').trim() ? null : 'Please give a reason.'; },
+    icon: 'warning', showCancelButton: true, confirmButtonText: 'Suspend', confirmButtonColor: '#2F6F5A',
+    background: 'var(--card-bg)', color: 'var(--text-main)'
+  } : {
+    titleText: 'Restore ' + name + '?', text: 'The cooperative and its drivers can sign in again right away.',
+    icon: 'question', showCancelButton: true, confirmButtonText: 'Restore access', confirmButtonColor: '#2F6F5A',
+    background: 'var(--card-bg)', color: 'var(--text-main)'
+  });
+  if (!r.isConfirmed) return;
+  showLoader('Saving...');
+  var res = await fetch('/api/admin/organizations', { method: 'POST', headers: {'Content-Type': 'application/json'},
+                       body: JSON.stringify({username: username, suspend: suspend, reason: suspend ? r.value : ''}) });
+  var data = await res.json().catch(function () { return {}; });
+  if (!data.success) { hideLoader(); popAlert('Error', data.error || 'Could not save.', 'error'); return; }
+  location.reload();
+}
 
 async function umDelete(username) {
   var result = await Swal.fire({

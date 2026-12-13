@@ -1,59 +1,114 @@
 {% extends "layout.html" %}
 {% block content %}
+{% from "_easy.html" import easy_styles, steps with context %}
+{{ easy_styles() }}
+<style>
+  .dp-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(330px, 1fr)); gap:16px; margin-bottom:24px; }
+  .dp-card { background:var(--card-bg); border:1px solid var(--border-color); border-radius:var(--radius-lg); padding:20px 22px; display:flex; flex-direction:column; gap:12px; }
+  .dp-card.need { border-left:4px solid var(--mango); }
+  .dp-card.open { border-left:4px solid var(--accent-ink); }
+  .dp-plate { font-size:19px; font-weight:800; }
+  .dp-co { font-size:13.5px; color:var(--text-muted); }
+  .dp-facts { background:var(--hover-bg); border:1px solid var(--border-color); border-radius:12px; padding:12px 14px; font-size:14.5px; display:flex; flex-direction:column; gap:7px; }
+  .dp-facts i { width:16px; margin-right:6px; color:var(--accent-ink); }
+  .dp-h { font-size:16px; font-weight:800; margin:4px 0 12px; display:flex; align-items:center; gap:8px; }
+  .dp-n { font-size:11.5px; font-weight:700; color:var(--text-muted); background:var(--hover-bg); border:1px solid var(--border-color); border-radius:999px; padding:2px 9px; }
+</style>
+
 <div class="page-row">
-    <div>
-        <h1 class="page-title">Active Dispatch Orders</h1>
-        <p class="page-subtitle">Real-time interception targets based on confirmed sensor violations.</p>
-    </div>
-    <div data-live="dispatch-count">
-    {% if puvs %}
-    <span class="badge badge-red" style="padding:8px 16px;font-size:13px;animation:pulse 1.5s infinite;">
-        <i class="fa-solid fa-siren-on"></i> {{ puvs|length }} Active Order{{ 's' if puvs|length != 1 else '' }}
-    </span>
-    {% endif %}
-    </div>
+  <div>
+    <h1 class="page-title">Dispatch orders</h1>
+    <p class="page-subtitle">Send field officers to vehicles that break a rule.</p>
+  </div>
 </div>
 
-<div data-live="dispatch-list">
-{% if puvs %}
-<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:18px;">
-    {% for puv in puvs %}
-    <div class="card" style="padding:24px;margin-bottom:0;border-left:4px solid var(--mango);">
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px;">
-            <div>
-                <div style="font-size:20px;font-weight:800;">{{ puv.plate }}</div>
-                <div style="font-size:13px;color:var(--text-muted);">{{ puv.company }}</div>
-            </div>
-            <span class="badge badge-red"><i class="fa-solid fa-triangle-exclamation"></i> Priority</span>
-        </div>
-        <div style="background:var(--hover-bg);padding:14px;border-radius:12px;margin-bottom:16px;font-size:13.5px;display:flex;flex-direction:column;gap:8px;border:1px solid var(--border-color);">
-            <div><i class="fa-solid fa-location-dot" style="color:var(--accent-ink);margin-right:7px;width:14px;"></i><strong><span data-puv="{{ puv.id }}" data-f="loc">{{ puv.loc_name }}</span></strong></div>
-            {% if puv.passengers > puv.capacity %}
-            <div><i class="fa-solid fa-users" style="color:var(--danger-ink);margin-right:7px;width:14px;"></i>
-                <span style="color:var(--danger-ink);font-weight:700;">Overloaded · <span data-puv="{{ puv.id }}" data-f="passengers">{{ puv.passengers }}</span>/{{ puv.capacity }} PAX</span>
-            </div>
-            {% endif %}
-            {% if puv.temp >= 37.5 %}
-            <div><i class="fa-solid fa-thermometer-half" style="color:var(--warn-ink);margin-right:7px;width:14px;"></i>
-                <span style="color:var(--warn-ink);font-weight:700;">Thermal Limit · <span data-puv="{{ puv.id }}" data-f="temp">{{ puv.temp }}</span>°C</span>
-            </div>
-            {% endif %}
-        </div>
-        <a href="/interception_status" class="btn btn-danger" style="display:flex;justify-content:center;">
-            <i class="fa-solid fa-crosshairs"></i> Respond &amp; Intercept
-        </a>
+{{ steps([('Find the vehicle', 'It shows under Needs an officer while it is overloaded or too hot.'),
+          ('Press Send officer', 'Pick an officer, or leave it on Any field officer on duty. You can add a note.'),
+          ('Wait for the officer', 'The order closes by itself once the officer files the interception on the app.')]) }}
+
+<div data-live="dispatch-needing">
+  <h2 class="dp-h"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Needs an officer <span class="dp-n">{{ needing|length }}</span></h2>
+  {% if needing %}
+  <div class="dp-grid">
+    {% for p in needing %}
+    {% set why = (['Overloaded: ' ~ p.passengers ~ '/' ~ p.capacity ~ ' passengers'] if p.passengers > p.capacity else []) + (['Too hot: ' ~ p.temp ~ '°C'] if p.temp >= HOT_C else []) %}
+    <div class="dp-card need">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
+        <div><div class="dp-plate">{{ p.plate }}</div><div class="dp-co">{{ p.company }}</div></div>
+        <span class="badge badge-red">No order yet</span>
+      </div>
+      <div class="dp-facts">
+        <div><i class="fa-solid fa-location-dot" aria-hidden="true"></i><strong><span data-puv="{{ p.id }}" data-f="loc">{{ p.loc_name }}</span></strong></div>
+        {% if p.passengers > p.capacity %}<div><i class="fa-solid fa-users" aria-hidden="true"></i>Overloaded · <span data-puv="{{ p.id }}" data-f="passengers">{{ p.passengers }}</span>/{{ p.capacity }} passengers</div>{% endif %}
+        {% if p.temp >= HOT_C %}<div><i class="fa-solid fa-thermometer-half" aria-hidden="true"></i>Too hot · <span data-puv="{{ p.id }}" data-f="temp">{{ p.temp }}</span>°C</div>{% endif %}
+      </div>
+      <button type="button" class="btn btn-danger" style="justify-content:center;" onclick="sendOfficer({{ p.id }}, {{ p.plate|js }}, {{ why|join(' · ')|js }})">
+        <i class="fa-solid fa-location-crosshairs" aria-hidden="true"></i> Send officer
+      </button>
     </div>
     {% endfor %}
+  </div>
+  {% else %}
+  <div class="card"><div class="empty-state" style="padding:22px 10px;">
+    <i class="fa-solid fa-circle-check" style="color:var(--ok);opacity:1;"></i>
+    <p>No vehicle needs an officer right now. Every vehicle breaking a rule already has an order, or none are.</p>
+  </div></div>
+  {% endif %}
 </div>
-{% else %}
-<div class="card">
-    <div class="empty-state">
-        <i class="fa-solid fa-circle-check" style="color:var(--ok);opacity:1;font-size:48px;"></i>
-        <h3>No Active Dispatch Orders</h3>
-        <p>The fleet is currently operating within safety parameters.</p>
+
+<div data-live="dispatch-open">
+  <h2 class="dp-h"><i class="fa-solid fa-paper-plane" aria-hidden="true"></i> Open orders <span class="dp-n">{{ open_orders|length }}</span></h2>
+  {% if open_orders %}
+  <div class="dp-grid">
+    {% for o in open_orders %}
+    <div class="dp-card open">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
+        <div><div class="dp-plate">{{ o.plate }}</div><div class="dp-co">{{ o.company }}</div></div>
+        <span class="badge badge-yellow">Waiting for officer</span>
+      </div>
+      <div class="dp-facts">
+        <div><i class="fa-solid fa-user-shield" aria-hidden="true"></i>Sent to <strong>{{ o.officer_name }}</strong></div>
+        <div><i class="fa-solid fa-clock" aria-hidden="true"></i>{{ o.issued_text }} by {{ o.issued_by_name }}</div>
+        <div><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>
+          {% if 'OVERLOAD' in (o.violations or []) %}Overloaded ({{ o.passengers }}/{{ o.capacity }}){% endif %}
+          {% if 'THERMAL' in (o.violations or []) %}{{ ' · ' if 'OVERLOAD' in (o.violations or []) }}Too hot ({{ o.temp }}°C){% endif %}
+          {% if not o.violations %}Sent by the LTFRB{% endif %}
+          {% if o.loc_name %} · {{ o.loc_name }}{% endif %}</div>
+        {% if o.note %}<div><i class="fa-solid fa-note-sticky" aria-hidden="true"></i>{{ o.note }}</div>{% endif %}
+      </div>
+      <button type="button" class="btn btn-outline" style="justify-content:center;" onclick="cancelOrder({{ o.id }}, {{ o.plate|js }})">
+        <i class="fa-solid fa-xmark" aria-hidden="true"></i> Cancel order
+      </button>
     </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="card"><div class="empty-state" style="padding:22px 10px;"><i class="fa-solid fa-inbox"></i><p>No open orders.</p></div></div>
+  {% endif %}
 </div>
-{% endif %}
+
+<div data-live="dispatch-closed">
+  <h2 class="dp-h"><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i> Closed orders <span class="dp-n">{{ closed_orders|length }}</span></h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Sent</th><th>Vehicle</th><th>Sent to</th><th>Result</th><th>Closed</th></tr></thead>
+      <tbody>
+        {% for o in closed_orders %}
+        <tr>
+          <td>{{ o.issued_text }}<div style="font-size:12px;color:var(--text-muted);">by {{ o.issued_by_name }}</div></td>
+          <td><div style="font-weight:700;">{{ o.plate }}</div><div style="font-size:12px;color:var(--text-muted);">{{ o.company }}</div></td>
+          <td>{{ o.officer_name }}</td>
+          <td><span class="badge badge-{{ o.tone }}">{{ o.status_label }}</span>{% if o.citation %}<div style="font-size:12px;color:var(--text-muted);margin-top:4px;">Citation {{ o.citation }}</div>{% endif %}</td>
+          <td>{{ o.closed_text or '—' }}{% if o.closed_by %}<div style="font-size:12px;color:var(--text-muted);">by {{ o.closed_by_name }}</div>{% endif %}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5"><div class="empty-state" style="padding:22px 10px;"><i class="fa-solid fa-inbox"></i><p>No closed orders yet.</p></div></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
 </div>
-<style>@keyframes pulse { 0%,100%{opacity:1;} 50%{opacity:0.5;} }</style>
+
+<script>window.MS_OFFICERS = {{ officers | tojson }};</script>
+<script src="{{ url_for('static', path='js/dispatch.js') }}?v={{ ASSET_V }}"></script>
 {% endblock %}

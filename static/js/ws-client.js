@@ -49,7 +49,8 @@ const MaxSeatWS = (() => {
 
   // Updates every element marked id="ws-status" or [data-ws-status]
   function setStatus(state) {
-    const labels = { connected: 'Live tracking on', connecting: 'Connecting…', disconnected: 'Reconnecting…' };
+    const onLabel = (document.getElementById('ws-status') || {}).dataset?.onLabel || 'Live tracking on';
+    const labels = { connected: onLabel, connecting: 'Connecting…', disconnected: 'Reconnecting…' };
     document.querySelectorAll('#ws-status, [data-ws-status]').forEach((el) => {
       el.setAttribute('data-state', state);
       const txt = el.querySelector('.ws-status-text');

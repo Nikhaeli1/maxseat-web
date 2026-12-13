@@ -37,7 +37,7 @@
     <tbody data-live="records-rows">
       {% for p in puvs %}
       {% set overloaded   = p.passengers > p.capacity %}
-      {% set overheating  = p.get('temp', 0) >= 37.5 %}
+      {% set overheating  = p.get('temp', 0) >= HOT_C %}
       <tr>
         <td>
           <div style="font-weight:700;color:var(--accent-ink);">{{ p.company }}</div>
