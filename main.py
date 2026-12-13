@@ -1515,10 +1515,11 @@ def dur_text(seconds) -> str:
 
 templates.env.filters["ts_text"] = ts_text
 
-def C(t="", sub="", tone="", icon="", strong=False, mono=False, title=""):
-    """One table cell for admin/view.html. tone: green, red, yellow, gray, blue (shows a badge)."""
+def C(t="", sub="", tone="", icon="", strong=False, mono=False, title="", photos=None):
+    """One table cell for admin/view.html. tone: green, red, yellow, gray, blue (shows a badge).
+    photos: [{"id", "label"}] shows proof photo thumbnails that open full size."""
     return {"t": "" if t is None else str(t), "sub": sub or "", "tone": tone, "icon": icon,
-            "strong": strong, "mono": mono, "title": title}
+            "strong": strong, "mono": mono, "title": title, "photos": photos or []}
 
 def _veh_cell(p_or_plate, company=""):
     if isinstance(p_or_plate, dict):
@@ -1743,6 +1744,7 @@ async def admin_enforcement_actions(request: Request):
                      C(", ".join(why.get(v, v) for v in r["violations"]) or "—"),
                      C(r["officer_name"], r["agency"]), C(r["fine"] or "—"),
                      C(r["status"].title(), tone="green" if r["status"] in ("PAID", "RESOLVED") else "yellow"),
+                     C("" if r["photos"] else "—", photos=r["photos"]),
                      C("App" if c.get("source") == "mobile" else "Website")])
     cards = [{"label": "All actions", "value": len(rows), "sub": "by field officers", "tone": "blue"},
              {"label": "Citation tickets", "value": counts.get("ticket", 0), "sub": "₱5,000 each", "tone": "yellow"},
@@ -1750,7 +1752,7 @@ async def admin_enforcement_actions(request: Request):
              {"label": "Warnings", "value": counts.get("warning", 0), "sub": "no fine", "tone": "gray"}]
     return _admin_view(request, title="Enforcement actions", subtitle="Every warning, ticket and hold field officers filed.",
                        tabs=_enf_tabs("enforcement"), cards=cards, live_key="enforcement",
-                       sections=[{"columns": ["When", "Serial", "Vehicle", "Action", "Violation", "Officer", "Fine", "Status", "Filed on"],
+                       sections=[{"columns": ["When", "Serial", "Vehicle", "Action", "Violation", "Officer", "Fine", "Status", "Photos", "Filed on"],
                                   "rows": rows, "empty": "No enforcement actions yet."}])
 
 # --- SYSTEM ADMIN: Manage Organizational Access: suspend or restore a cooperative (button on Users & accounts) ---
@@ -1813,7 +1815,7 @@ async def intercepts(request: Request):
 @app.get("/citations", response_class=HTMLResponse)
 async def citations(request: Request):
     if get_role(request) != 'ltfrb': return RedirectResponse(url="/dashboard", status_code=302)
-    return TR(request, "enforcer/citations.html", {"role": "ltfrb", "citations": citations_db})
+    return TR(request, "enforcer/citations.html", {"role": "ltfrb", "citations": list(reversed(citations_db))})   # newest first
 
 # ==========================================
 # REPORTS: LTFRB regulatory reports, cooperative reports, and the system admin's global reports
@@ -2816,6 +2818,8 @@ def _record_row(c: dict, me: str) -> dict:
         "temp":         c.get("temp"),
         "loc_name":     c.get("loc_name", ""),
         "fine":         c.get("fine", ""),
+        "photos":       [{"id": p.get("id"), "kind": p.get("kind"), "label": p.get("label")}
+                         for p in (c.get("photos") or []) if isinstance(p, dict) and p.get("id")],
     }
 
 @app.get("/api/mobile/records")
@@ -2885,15 +2889,46 @@ async def mobile_intercept(request: Request):
     mobile_user = get_mobile_user(request)
     if not mobile_user:
         return JSONResponse({"success": False, "error": "Unauthorized."}, status_code=401)
-    data   = await request.json()
-    plate  = clean_text(data.get("plate", ""), 20)
-    action = clean_text(data.get("action", ""), 20)
-    notes  = clean_text(data.get("notes", ""), 1000)
+    # The app sends a form with the two proof photos (plate_photo, vehicle_photo)
+    uploads = {}
+    if (request.headers.get("content-type") or "").startswith("multipart/form-data"):
+        form = await request.form()
+        data = {k: form.get(k) for k in ("plate", "action", "notes")}
+        uploads = {"plate": form.get("plate_photo"), "vehicle": form.get("vehicle_photo")}
+    else:
+        try:
+            data = await request.json()
+        except Exception:
+            data = {}
+        data = data if isinstance(data, dict) else {}
+    plate  = clean_text(data.get("plate") or "", 20)
+    action = clean_text(data.get("action") or "", 20)
+    notes  = clean_text(data.get("notes") or "", 1000)
     if action not in ("ticket", "apprehend", "warning"):
         action = "warning" if action else ""
     if not plate or not action:
         return JSONResponse({"success": False, "error": "Plate and action are required."})
+    # Proof the officer responded: a photo of the plate number and one of the PUV
+    shots = {}
+    for kind, label in REPORT_PHOTO_KINDS.items():
+        if uploads.get(kind) is None or not hasattr(uploads.get(kind), "read"):
+            return JSONResponse({"success": False, "missing_photos": [l for k, l in REPORT_PHOTO_KINDS.items() if not hasattr(uploads.get(k), "read")],
+                                 "error": "Take a photo of the plate number and of the PUV first, to show you responded. "
+                                          "If you don't see the camera buttons, update the MaxSeat app."}, status_code=400)
+        ctype, blob = await read_proof_photo(uploads[kind])
+        if not ctype:
+            return JSONResponse({"success": False, "error": f"{label}: {blob}"}, status_code=400)
+        shots[kind] = (ctype, blob)
     serial = f"CT-{len(citations_db)+1:04d}-M"
+    me = mobile_user["username"]
+    photos = []
+    try:
+        for kind, (ctype, blob) in shots.items():
+            photos.append(photo_meta(db_save_report_photo(serial, kind, ctype, blob), kind, me))
+    except Exception:
+        for ph in photos:
+            db_delete_report_photo(ph["id"])
+        return JSONResponse({"success": False, "error": "Couldn't save the photos. Please try again."}, status_code=503)
     fine_map = {"ticket": "₱5,000.00", "apprehend": "₱10,000.00", "warning": "₱0.00"}
     puv = next((p for p in puv_database if p["plate"] == plate), None) or {}
     violations = [v for v, hit in (("OVERLOAD", (puv.get("passengers") or 0) > pax_limit(puv) > 0),
@@ -2919,6 +2954,7 @@ async def mobile_intercept(request: Request):
         "passengers": puv.get("passengers"), "capacity": pax_limit(puv),
         "temp":       puv.get("temp"),       "loc_name": puv.get("loc_name", ""),
         "violations": violations,
+        "photos":     photos,
     }
     citations_db.append(citation)
     db_append_citation(citation)
@@ -3206,6 +3242,23 @@ COOP_REPORT_ACTIONS = {
 REPORT_PHOTO_KINDS = {"plate": "Plate number", "vehicle": "The PUV"}
 MAX_REPORT_PHOTO   = 4 * 1024 * 1024        # Vercel takes at most 4.5 MB per request
 
+async def read_proof_photo(upload):
+    """(content_type, bytes) from an uploaded photo, or (None, error text)."""
+    if upload is None or not hasattr(upload, "read"):
+        return None, "Missing photo."
+    ctype = (getattr(upload, "content_type", "") or "").lower().replace("image/jpg", "image/jpeg")
+    data = await upload.read(MAX_REPORT_PHOTO + 1)
+    if len(data) > MAX_REPORT_PHOTO:
+        return None, "That photo is too big. Please take it again."
+    magic = {"image/jpeg": b"\xff\xd8\xff", "image/png": b"\x89PNG\r\n\x1a\n"}
+    if ctype not in magic or not data.startswith(magic[ctype]):
+        return None, "That file is not a photo."
+    return ctype, data
+
+def photo_meta(pid: int, kind: str, me: str) -> dict:
+    return {"id": pid, "kind": kind, "label": REPORT_PHOTO_KINDS[kind], "at": ph_now_iso(),
+            "by": me, "by_name": list_name(users.get(me, {})) or me}
+
 def missing_photos(c: dict) -> list:
     """Proof photos a report still needs before an officer can resolve it in the app."""
     have = {p.get("kind") for p in (c.get("photos") or []) if isinstance(p, dict)}
@@ -3382,20 +3435,15 @@ async def mobile_report_photo(serial: str, request: Request, kind: str = Form(..
     kind = clean_text(kind, 20).lower()
     if kind not in REPORT_PHOTO_KINDS:
         return JSONResponse({"success": False, "error": "Photo must be of the plate number or the PUV."}, status_code=400)
-    ctype = (photo.content_type or "").lower().replace("image/jpg", "image/jpeg")
-    data = await photo.read(MAX_REPORT_PHOTO + 1)
-    if len(data) > MAX_REPORT_PHOTO:
-        return JSONResponse({"success": False, "error": "That photo is too big. Please take it again."}, status_code=413)
-    magic = {"image/jpeg": b"\xff\xd8\xff", "image/png": b"\x89PNG\r\n\x1a\n"}
-    if ctype not in magic or not data.startswith(magic[ctype]):
-        return JSONResponse({"success": False, "error": "That file is not a photo."}, status_code=400)
+    ctype, data = await read_proof_photo(photo)
+    if not ctype:
+        return JSONResponse({"success": False, "error": data}, status_code=400)
     try:
         pid = db_save_report_photo(serial, kind, ctype, data)
     except Exception:
         return JSONResponse({"success": False, "error": "Couldn't save the photo. Please try again."}, status_code=503)
     old = [p for p in (record.get("photos") or []) if isinstance(p, dict) and p.get("kind") == kind]
-    entry = {"id": pid, "kind": kind, "label": REPORT_PHOTO_KINDS[kind], "at": ph_now_iso(),
-             "by": me, "by_name": list_name(users.get(me, {})) or me}
+    entry = photo_meta(pid, kind, me)
     photos = [p for p in (record.get("photos") or []) if isinstance(p, dict) and p.get("kind") != kind] + [entry]
     try:
         saved = db_update_complaint(serial, {"photos": photos})
@@ -3412,9 +3460,21 @@ async def mobile_report_photo(serial: str, request: Request, kind: str = Form(..
 
 @app.get("/report_photos/{photo_id}")
 async def report_photo(photo_id: int, request: Request):
-    """A proof photo, for the LTFRB only."""
-    if get_role(request) != 'ltfrb':
+    """A proof photo, for the LTFRB (and the system admin's Enforcement actions)."""
+    if get_role(request) not in ('ltfrb', 'admin'):
         return Response(status_code=403)
+    found = db_load_report_photo(photo_id)
+    if not found:
+        return Response(status_code=404)
+    _serial, ctype, image = found
+    return Response(content=image, media_type=ctype, headers={"Cache-Control": "private, max-age=3600"})
+
+@app.get("/api/mobile/photos/{photo_id}")
+async def mobile_photo(photo_id: int, request: Request):
+    """A proof photo for field officers in the app (shown in their reports and records)."""
+    m = get_mobile_user(request)
+    if not m or users.get(m.get("username", ""), {}).get("role") != "enforcer":
+        return Response(status_code=401)
     found = db_load_report_photo(photo_id)
     if not found:
         return Response(status_code=404)

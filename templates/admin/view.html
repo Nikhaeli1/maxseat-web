@@ -27,6 +27,8 @@
   .av-strong { font-weight:700; }
   .av-mono { font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:12.5px; }
   .av-cell-sub { font-size:13px; color:var(--text-muted); margin-top:3px; }
+  .av-thumbs { display:flex; gap:6px; }
+  .av-thumbs img { width:58px; height:44px; object-fit:cover; border-radius:8px; border:1px solid var(--border-color); background:var(--hover-bg); display:block; }
   .av-note { font-size:14px; color:var(--text-muted); line-height:1.6; margin:-8px 2px 24px; max-width:900px; }
   .av-filter { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
   .av-filter select, .av-filter input { padding:10px 14px; border-radius:var(--radius-sm); border:1.5px solid var(--border-color); background:var(--card-bg);
@@ -43,6 +45,7 @@
       <div class="{{ 'av-strong' if c.strong }} {{ 'av-mono' if c.mono }}"{% if c.title %} title="{{ c.title }}"{% endif %}>{% if c.icon %}<i class="fa-solid {{ c.icon }}" aria-hidden="true"></i> {% endif %}{{ c.t }}</div>
     {%- endif -%}
     {%- if c.sub %}<div class="av-cell-sub">{{ c.sub }}</div>{% endif -%}
+    {%- if c.photos %}<div class="av-thumbs">{% for ph in c.photos %}<a href="/report_photos/{{ ph.id }}" target="_blank" rel="noopener" title="{{ ph.label }}"><img src="/report_photos/{{ ph.id }}" alt="{{ ph.label }}" loading="lazy"></a>{% endfor %}</div>{% endif -%}
   {%- else -%}{{ c }}{%- endif -%}
 {%- endmacro %}
 
