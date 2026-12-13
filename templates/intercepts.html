@@ -25,9 +25,9 @@
                     <div style="font-size:12px;color:var(--accent-ink);font-weight:600;">{{ p.plate }}</div>
                 </td>
                 <td>
-                    {% if p.passengers > p.capacity %}
+                    {% if p.passengers > pax_limit(p) %}
                     <span class="badge badge-red">
-                        <i class="fa-solid fa-scale-unbalanced"></i> Capacity Exceeded (<span data-puv="{{ p.id }}" data-f="passengers">{{ p.passengers }}</span>/{{ p.capacity }})
+                        <i class="fa-solid fa-scale-unbalanced"></i> Capacity Exceeded (<span data-puv="{{ p.id }}" data-f="passengers">{{ p.passengers }}</span>/{{ pax_limit(p) }})
                     </span>
                     {% endif %}
                     {% if p.temp >= HOT_C %}
@@ -47,7 +47,7 @@
                     <span class="badge badge-yellow"><i class="fa-solid fa-paper-plane"></i> Order sent</span>
                     <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">To {{ p.dispatch.officer_name }} · {{ p.dispatch.at | when_text }}</div>
                     {% elif role == 'ltfrb' %}
-                    {% set why = (['Overloaded: ' ~ p.passengers ~ '/' ~ p.capacity ~ ' passengers'] if p.passengers > p.capacity else []) + (['Too hot: ' ~ p.temp ~ '°C'] if p.temp >= HOT_C else []) %}
+                    {% set why = (['Overloaded: ' ~ p.passengers ~ '/' ~ pax_limit(p) ~ ' passengers'] if p.passengers > pax_limit(p) else []) + (['Very warm: ' ~ p.temp ~ '°C'] if p.temp >= HOT_C else []) %}
                     <button type="button" onclick="sendOfficer({{ p.id }}, {{ p.plate|js }}, {{ why|join(' · ')|js }})"
                             class="btn btn-danger" style="padding:9px 16px;">
                         <i class="fa-solid fa-location-crosshairs"></i> Send officer

@@ -22,7 +22,7 @@
   </div>
 </div>
 
-{{ steps([('Find the vehicle', 'It shows under Needs an officer while it is overloaded or too hot.'),
+{{ steps([('Find the vehicle', 'It shows under Needs an officer while it is overloaded or very warm.'),
           ('Press Send officer', 'Pick an officer, or leave it on Any field officer on duty. You can add a note.'),
           ('Wait for the officer', 'The order closes by itself once the officer files the interception on the app.')]) }}
 
@@ -31,7 +31,7 @@
   {% if needing %}
   <div class="dp-grid">
     {% for p in needing %}
-    {% set why = (['Overloaded: ' ~ p.passengers ~ '/' ~ p.capacity ~ ' passengers'] if p.passengers > p.capacity else []) + (['Too hot: ' ~ p.temp ~ '°C'] if p.temp >= HOT_C else []) %}
+    {% set why = (['Overloaded: ' ~ p.passengers ~ '/' ~ pax_limit(p) ~ ' passengers'] if p.passengers > pax_limit(p) else []) + (['Very warm: ' ~ p.temp ~ '°C'] if p.temp >= HOT_C else []) %}
     <div class="dp-card need">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
         <div><div class="dp-plate">{{ p.plate }}</div><div class="dp-co">{{ p.company }}</div></div>
@@ -39,8 +39,8 @@
       </div>
       <div class="dp-facts">
         <div><i class="fa-solid fa-location-dot" aria-hidden="true"></i><strong><span data-puv="{{ p.id }}" data-f="loc">{{ p.loc_name }}</span></strong></div>
-        {% if p.passengers > p.capacity %}<div><i class="fa-solid fa-users" aria-hidden="true"></i>Overloaded · <span data-puv="{{ p.id }}" data-f="passengers">{{ p.passengers }}</span>/{{ p.capacity }} passengers</div>{% endif %}
-        {% if p.temp >= HOT_C %}<div><i class="fa-solid fa-thermometer-half" aria-hidden="true"></i>Too hot · <span data-puv="{{ p.id }}" data-f="temp">{{ p.temp }}</span>°C</div>{% endif %}
+        {% if p.passengers > pax_limit(p) %}<div><i class="fa-solid fa-users" aria-hidden="true"></i>Overloaded · <span data-puv="{{ p.id }}" data-f="passengers">{{ p.passengers }}</span>/{{ pax_limit(p) }} passengers</div>{% endif %}
+        {% if p.temp >= HOT_C %}<div><i class="fa-solid fa-thermometer-half" aria-hidden="true"></i>Very warm · <span data-puv="{{ p.id }}" data-f="temp">{{ p.temp }}</span>°C</div>{% endif %}
       </div>
       <button type="button" class="btn btn-danger" style="justify-content:center;" onclick="sendOfficer({{ p.id }}, {{ p.plate|js }}, {{ why|join(' · ')|js }})">
         <i class="fa-solid fa-location-crosshairs" aria-hidden="true"></i> Send officer
@@ -71,7 +71,7 @@
         <div><i class="fa-solid fa-clock" aria-hidden="true"></i>{{ o.issued_text }} by {{ o.issued_by_name }}</div>
         <div><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>
           {% if 'OVERLOAD' in (o.violations or []) %}Overloaded ({{ o.passengers }}/{{ o.capacity }}){% endif %}
-          {% if 'THERMAL' in (o.violations or []) %}{{ ' · ' if 'OVERLOAD' in (o.violations or []) }}Too hot ({{ o.temp }}°C){% endif %}
+          {% if 'THERMAL' in (o.violations or []) %}{{ ' · ' if 'OVERLOAD' in (o.violations or []) }}Very warm ({{ o.temp }}°C){% endif %}
           {% if not o.violations %}Sent by the LTFRB{% endif %}
           {% if o.loc_name %} · {{ o.loc_name }}{% endif %}</div>
         {% if o.note %}<div><i class="fa-solid fa-note-sticky" aria-hidden="true"></i>{{ o.note }}</div>{% endif %}

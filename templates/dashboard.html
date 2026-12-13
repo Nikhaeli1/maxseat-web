@@ -67,7 +67,7 @@
                     <div style="font-size:11px;color:var(--text-muted);"><span data-puv="{{ p.id }}" data-f="loc">{{ p.loc_name }}</span></div>
                 </div>
                 <div style="text-align:right;flex-shrink:0;">
-                    <div style="font-weight:800;font-size:13px;"><span data-puv="{{ p.id }}" data-f="passengers">{{ p.passengers }}</span>/{{ p.capacity }}</div>
+                    <div style="font-weight:800;font-size:13px;"><span data-puv="{{ p.id }}" data-f="passengers">{{ p.passengers }}</span>/{{ pax_limit(p) }}</div>
                     <div style="font-size:10px;color:var(--text-muted);"><span data-puv="{{ p.id }}" data-f="updated">{{ p.last_update }}</span></div>
                 </div>
             </div>
@@ -86,7 +86,7 @@
     puvData.forEach(p => {
         const color = p.is_violator ? '#C6F24E' : '#2F6F5A';
         L.circleMarker([p.lat, p.lng], {radius:10,fillColor:color,color:'#fff',weight:3,fillOpacity:1}).addTo(map)
-         .bindPopup(`<div style="text-align:center;"><b>${esc(p.company)}</b><br>Plate: ${esc(p.plate)}<br>Load: ${esc(p.passengers)}/${esc(p.capacity)}</div>`);
+         .bindPopup(`<div style="text-align:center;"><b>${esc(p.company)}</b><br>Plate: ${esc(p.plate)}<br>Load: ${esc(p.passengers)}/${esc(p.limit ?? p.capacity)}</div>`);
     });
     document.querySelectorAll('.feed-item').forEach(item => {
         item.addEventListener('click', function() {

@@ -226,7 +226,7 @@ const MaxSeatLive = (() => {
     const entry = markers[msg.puv_id];
     if (!entry) return;
     const d = entry.data;
-    ['passengers', 'capacity', 'temp', 'lat', 'lng', 'loc_name', 'last_update', 'has_gps',
+    ['passengers', 'capacity', 'limit', 'temp', 'lat', 'lng', 'loc_name', 'last_update', 'has_gps',
      'is_violator', 'is_overheating', 'company', 'plate', 'driver'].forEach((k) => {
       if (msg[k] !== undefined && msg[k] !== null && msg[k] !== '') d[k] = msg[k];
     });

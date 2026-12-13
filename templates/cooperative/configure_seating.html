@@ -30,7 +30,7 @@
     </thead>
     <tbody>
       {% for puv in puvs %}
-      {% set overloaded = puv.passengers > puv.capacity %}
+      {% set overloaded = puv.passengers > pax_limit(puv) %}
       {% set seated, standing = puv.capacity or 0, puv.get('standing_capacity', 0) or 0 %}
       {% set pend = puv.get('pending_capacity') %}
       {% set st = puv.get('seat_status') or 'approved' %}

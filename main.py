@@ -151,7 +151,7 @@ ROLE_LABELS = {"admin": "Administrator", "ltfrb": "LTFRB", "enforcer": "Enforcer
                "cooperative": "Cooperative", "driver": "Driver", "passenger": "Passenger"}
 templates.env.globals["ROLE_LABELS"] = ROLE_LABELS
 
-# Cabin temperature that counts as too hot (one value for the whole site, set in reports.py)
+# Cabin temperature that counts as very warm (one value for the whole site, set in reports.py)
 HOT_C = report_engine.HOT_C
 templates.env.globals["HOT_C"] = HOT_C
 
@@ -537,10 +537,20 @@ def _has_gps(p: dict) -> bool:
     # Older records have no gps_at: count them as tracked unless they still sit on the placeholder
     return not (abs(coords[0] - CDO_CENTER[0]) < 1e-6 and abs(coords[1] - CDO_CENTER[1]) < 1e-6)
 
+def pax_limit(p) -> int:
+    """Most riders a vehicle may carry: seated capacity plus the standing allowance."""
+    if not p:
+        return 0
+    return max(0, _as_int(p.get("capacity"), 0)) + max(0, _as_int(p.get("standing_capacity"), 0))
+
+templates.env.globals["pax_limit"] = pax_limit
+
 def _normalize_puv(p: dict):
     """Guard against missing/null sensor values so templates never compare None with numbers."""
     p['passengers'] = p.get('passengers') or 0
     p['capacity']   = p.get('capacity') or 0
+    p['standing_capacity'] = p.get('standing_capacity') or 0
+    p['limit']      = pax_limit(p)          # the passenger limit: seated + standing
     p['temp']       = p.get('temp') or 0
     p.setdefault('status', 'Active')
     coords = _valid_coords(p.get('lat'), p.get('lng'))
@@ -550,9 +560,9 @@ def _normalize_puv(p: dict):
 def compute_puv_stats():
     for p in puv_database:
         _normalize_puv(p)
-        p['is_violator']    = p['passengers'] > p['capacity']
+        p['is_violator']    = p['passengers'] > p['limit']
         p['is_overheating'] = p.get('temp', 0) >= HOT_C
-        p['load_percentage'] = int((p['passengers'] / p['capacity']) * 100) if p['capacity'] > 0 else 0
+        p['load_percentage'] = int((p['passengers'] / p['limit']) * 100) if p['limit'] > 0 else 0
     return {
         "total_units":       len(puv_database),
         "active_violations": len([p for p in puv_database if p['is_violator']]),
@@ -563,9 +573,9 @@ def compute_puv_stats():
 def compute_puv_stats_for(puvs: list):
     for p in puvs:
         _normalize_puv(p)
-        p['is_violator']    = p['passengers'] > p['capacity']
+        p['is_violator']    = p['passengers'] > p['limit']
         p['is_overheating'] = p.get('temp', 0) >= HOT_C
-        p['load_percentage'] = int((p['passengers'] / p['capacity']) * 100) if p['capacity'] > 0 else 0
+        p['load_percentage'] = int((p['passengers'] / p['limit']) * 100) if p['limit'] > 0 else 0
     return {
         "total_units":       len(puvs),
         "active_violations": len([p for p in puvs if p['is_violator']]),
@@ -638,9 +648,9 @@ def find_driver_puv(username: str):
 def puv_live_payload(puv: dict) -> dict:
     """Single shape for every real-time update pushed to browsers over /ws."""
     passengers     = puv.get('passengers', 0) or 0
-    capacity       = puv.get('capacity', 0) or 0
+    limit          = pax_limit(puv)                     # seated + standing
     temp           = puv.get('temp', 0) or 0
-    is_violator    = passengers > capacity
+    is_violator    = passengers > limit
     is_overheating = temp >= HOT_C
     return {
         "type":           "violation" if is_violator or is_overheating else "update",
@@ -649,7 +659,10 @@ def puv_live_payload(puv: dict) -> dict:
         "company":        puv.get('company', ''),
         "driver":         puv.get('driver', ''),
         "passengers":     passengers,
-        "capacity":       capacity,
+        "capacity":       limit,                            # the passenger limit (seated + standing)
+        "limit":          limit,
+        "seated":         puv.get('capacity', 0) or 0,
+        "standing":       puv.get('standing_capacity', 0) or 0,
         "temp":           temp,
         "is_violator":    is_violator,
         "is_overheating": is_overheating,
@@ -1018,7 +1031,7 @@ HELP_GUIDES = {
     "ltfrb": ("You watch for violations, send field officers, approve seating and make regulatory reports. Here is what each page is for and how to use it.", [
         {"title": "Dashboard", "icon": "fa-house", "href": "/dashboard",
          "what": "A live map of every vehicle, with the ones breaking a rule shown first.",
-         "steps": ["Vehicles that are overloaded or too hot are listed first.", "Press a vehicle on the map to see its passenger count and temperature."]},
+         "steps": ["Vehicles that are overloaded or very warm are listed first.", "Press a vehicle on the map to see its passenger count and temperature."]},
         {"title": "Active violations", "icon": "fa-triangle-exclamation", "href": "/intercepts",
          "what": "Vehicles breaking a rule right now, and whether an officer has been sent.",
          "steps": ["Find the vehicle in the list.", "Press Send officer to send a field officer (see Dispatch orders below).",
@@ -1052,7 +1065,7 @@ HELP_GUIDES = {
     "cooperative": ("You manage your cooperative's vehicles and drivers. Here is what each page is for and how to use it.", [
         {"title": "Dashboard", "icon": "fa-house", "href": "/dashboard",
          "what": "A live map of your vehicles with their passenger count and cabin temperature.",
-         "steps": ["Vehicles that are overloaded or too hot stand out.", "Press a vehicle to see its details."]},
+         "steps": ["Vehicles that are overloaded or very warm stand out.", "Press a vehicle to see its details."]},
         {"title": "Vehicles", "icon": "fa-bus", "href": "/coop/fleet",
          "what": "Your vehicles, their drivers, and their seating.",
          "steps": ["Press Add a vehicle, fill in its details and seating, then save. The LTFRB checks its seating.",
@@ -1124,7 +1137,7 @@ async def dashboard(request: Request):
         # belong to the LTFRB and the cooperatives, so this page shows system health only.
         return TR(request, "admin/dashboard.html", dict(admin_overview(), role=role))
     elif role == 'ltfrb':
-        sorted_puvs = sorted(puv_database, key=lambda x: (x['passengers'] / x['capacity']) if x['capacity'] > 0 else 0, reverse=True)
+        sorted_puvs = sorted(puv_database, key=lambda x: (x['passengers'] / pax_limit(x)) if pax_limit(x) > 0 else 0, reverse=True)
         return TR(request, "enforcer/dashboard.html", {"puvs": sorted_puvs, "role": role, "stats": stats,
                                                        "recent_reports": visible_reports(request)[:4]})
     elif role == 'driver':
@@ -1531,7 +1544,7 @@ STATUS_EVENTS = {
     "offline":        ("Sensor box stopped sending", "gray", "fa-plug-circle-xmark"),
     "overload_start": ("Overloaded", "red", "fa-triangle-exclamation"),
     "overload_end":   ("Back within the limit", "green", "fa-circle-check"),
-    "heat_start":     ("Too hot", "yellow", "fa-temperature-high"),
+    "heat_start":     ("Very warm", "yellow", "fa-temperature-high"),
     "heat_end":       ("Temperature normal again", "green", "fa-temperature-low"),
 }
 
@@ -1564,7 +1577,7 @@ def admin_status_logs(request: Request):
              {"label": "Offline", "value": states.count("offline"), "sub": "stopped sending data", "tone": "gray"},
              {"label": "Never connected", "value": states.count("never"), "sub": "no reading yet", "tone": "yellow"},
              {"label": "Events, last 24 h", "value": day, "sub": pick["plate"] if pick else "all vehicles", "tone": "blue"}]
-    return _admin_view(request, title="Vehicle status history", subtitle="Vehicle status logs: when each vehicle's sensor box turned on or off, and when the vehicle was overloaded or too hot.",
+    return _admin_view(request, title="Vehicle status history", subtitle="Vehicle status logs: when each vehicle's sensor box turned on or off, and when the vehicle was overloaded or very warm.",
                        tabs=_log_tabs("status", request), cards=cards, plate_filter=True, live_key="status",
                        sections=[{"columns": ["When", "Vehicle", "What happened", "Details"], "rows": rows,
                                   "empty": "No status changes saved yet. They appear once sensor boxes send readings."}],
@@ -1578,9 +1591,9 @@ def admin_sensor_readings(request: Request):
             continue
         _normalize_puv(p)
         st = sensor_state(p, now)
-        over = p["passengers"] > p["capacity"]
+        over = p["passengers"] > pax_limit(p)
         latest.append([_veh_cell(p),
-                       C(f"{p['passengers']} / {p['capacity']}", "over the limit" if over else "", tone="red" if over else ""),
+                       C(f"{p['passengers']} / {pax_limit(p)}", "over the limit" if over else "", tone="red" if over else ""),
                        C(f"{p.get('temp', 0)}°C" if p.get("device_ts") else "—", tone="yellow" if p.get("temp", 0) >= HOT_C else ""),
                        C(f"{round(p['humidity'])}%" if isinstance(p.get("humidity"), (int, float)) else "—"),
                        C(st["label"], st["ago"], tone={"online": "green", "offline": "gray", "never": "yellow"}[st["state"]]),
@@ -1689,7 +1702,7 @@ FLEET_VIEWS = {"status": admin_status_logs, "readings": admin_sensor_readings,
 async def admin_dispatch_orders(request: Request):
     if get_role(request) != 'admin': return RedirectResponse(url="/dashboard", status_code=302)
     recs = [dispatch_view(r) for r in db_load_records("dispatch", limit=300)]
-    why = {"OVERLOAD": "Overloaded", "THERMAL": "Too hot"}
+    why = {"OVERLOAD": "Overloaded", "THERMAL": "Very warm"}
     rows = [[C(r["issued_text"]), _veh_cell(r.get("plate"), r.get("company", "")),
              C(", ".join(why.get(v, v) for v in r.get("violations") or []) or "Sent by the LTFRB",
                f"{r.get('passengers', 0)}/{r.get('capacity', 0)} passengers · {r.get('temp', 0)}°C"),
@@ -1710,7 +1723,7 @@ async def admin_dispatch_orders(request: Request):
 @app.get("/admin/enforcement", response_class=HTMLResponse)
 async def admin_enforcement_actions(request: Request):
     if get_role(request) != 'admin': return RedirectResponse(url="/dashboard", status_code=302)
-    why = {"OVERLOAD": "Overloaded", "THERMAL": "Too hot"}
+    why = {"OVERLOAD": "Overloaded", "THERMAL": "Very warm"}
     tone = {"warning": "gray", "ticket": "yellow", "apprehend": "red"}
     rows, counts = [], {k: 0 for k in ACTION_LABELS}
     for c in reversed(citations_db):
@@ -1783,7 +1796,7 @@ async def admin_reports(request: Request):
 async def intercepts(request: Request):
     if not is_logged_in(request): return RedirectResponse(url="/login", status_code=302)
     if get_role(request) not in ('ltfrb', 'cooperative'): return RedirectResponse(url="/dashboard", status_code=302)
-    violators = [p for p in puv_database if p['passengers'] > p['capacity'] or p.get('temp', 0) >= HOT_C]
+    violators = [p for p in puv_database if p['passengers'] > pax_limit(p) or p.get('temp', 0) >= HOT_C]
     stats     = compute_puv_stats()
     return TR(request, "intercepts.html", {"role": get_role(request), "puvs": violators, "stats": stats,
                                            "officers": field_officers()})
@@ -1951,7 +1964,7 @@ async def ltfrb_issue_dispatch(request: Request):
         return JSONResponse({"success": False, "error": "Pick a field officer from the list."})
     note = clean_text(data.get("note", ""), 300)
     _normalize_puv(puv)
-    pax, cap, temp = puv["passengers"], puv["capacity"], puv.get("temp", 0)
+    pax, cap, temp = puv["passengers"], pax_limit(puv), puv.get("temp", 0)
     me = request.session.get('username', 'ltfrb')
     officer_name = (list_name(users[officer]) or f"ID {officer}") if officer else "Any field officer on duty"
     rec = {"plate": puv["plate"], "company": puv.get("company", ""), "coop_owner": puv.get("coop_owner", ""),
@@ -2725,11 +2738,12 @@ async def mobile_dispatch(request: Request):
     orders = []
     for p in puv_database:
         violations = []
-        if p["passengers"] > p["capacity"]:
+        lim = pax_limit(p)
+        if p["passengers"] > lim:
             violations.append({
                 "type":    "OVERLOAD",
                 "label":   "Passenger overload",
-                "detail":  f"{p['passengers']}/{p['capacity']} passengers, over the legal limit",
+                "detail":  f"{p['passengers']}/{lim} passengers, over the legal limit",
                 "severity": "critical",
             })
         if p.get("temp", 0) >= HOT_C:
@@ -2750,7 +2764,9 @@ async def mobile_dispatch(request: Request):
                 "lng":         p["lng"],
                 "has_gps":     p.get("has_gps", False),
                 "passengers":  p["passengers"],
-                "capacity":    p["capacity"],
+                "capacity":    lim,
+                "seated":      p["capacity"],
+                "standing":    p.get("standing_capacity", 0) or 0,
                 "temp":        p.get("temp", 0),
                 "speed":       p.get("speed", "—"),
                 "last_update": p.get("last_update", "—"),
@@ -2793,9 +2809,9 @@ async def mobile_intercept(request: Request):
         "source":  "mobile",
         "action":  action,
         # What the PUV looked like when the enforcer acted (for Violation Records)
-        "passengers": puv.get("passengers"), "capacity": puv.get("capacity"),
+        "passengers": puv.get("passengers"), "capacity": pax_limit(puv),
         "temp":       puv.get("temp"),       "loc_name": puv.get("loc_name", ""),
-        "violations": [v for v, hit in (("OVERLOAD", (puv.get("passengers") or 0) > (puv.get("capacity") or 0) > 0),
+        "violations": [v for v, hit in (("OVERLOAD", (puv.get("passengers") or 0) > pax_limit(puv) > 0),
                                         ("THERMAL",  (puv.get("temp") or 0) >= HOT_C)) if hit],
     }
     citations_db.append(citation)
@@ -2939,15 +2955,18 @@ async def passenger_list_puvs(request: Request):
     for puv in puv_database:
         if puv.get("status", "Active") != "Active":
             continue
-        load_pct   = round((puv["passengers"] / puv["capacity"]) * 100) if puv["capacity"] else 0
-        overloaded = puv["passengers"] > puv["capacity"]
+        lim        = pax_limit(puv)
+        load_pct   = round((puv["passengers"] / lim) * 100) if lim else 0
+        overloaded = puv["passengers"] > lim
         result.append({
             "puv_id":      puv["id"],
             "plate":       puv["plate"],
             "company":     puv.get("company", "OROTSCO"),
             "route":       puv.get("route", "Bugo–Igpit"),
             "driver":      puv.get("driver", "—"),
-            "capacity":    puv["capacity"],
+            "capacity":    lim,                       # passenger limit: seated + standing
+            "seated":      puv["capacity"],
+            "standing":    puv.get("standing_capacity", 0) or 0,
             "passengers":  puv["passengers"],
             "load_pct":    load_pct,
             "overloaded":  overloaded,
@@ -2971,8 +2990,9 @@ async def passenger_puv_detail(plate: str, request: Request):
     if not puv:
         return JSONResponse({"error": f"Vehicle '{plate_up}' not found."}, status_code=404)
     _normalize_puv(puv)
-    load_pct   = round((puv["passengers"] / puv["capacity"]) * 100) if puv["capacity"] else 0
-    overloaded = puv["passengers"] > puv["capacity"]
+    lim        = pax_limit(puv)
+    load_pct   = round((puv["passengers"] / lim) * 100) if lim else 0
+    overloaded = puv["passengers"] > lim
     hot        = puv["temp"] >= HOT_C
     return JSONResponse({
         "puv_id":      puv["id"],
@@ -2981,7 +3001,9 @@ async def passenger_puv_detail(plate: str, request: Request):
         "route":       puv.get("route", "Bugo–Igpit"),
         "driver":      puv.get("driver", "—"),
         "schedule":    puv.get("schedule", "—"),
-        "capacity":    puv["capacity"],
+        "capacity":    lim,                       # passenger limit: seated + standing
+        "seated":      puv["capacity"],
+        "standing":    puv.get("standing_capacity", 0) or 0,
         "passengers":  puv["passengers"],
         "load_pct":    load_pct,
         "overloaded":  overloaded,
@@ -3022,7 +3044,7 @@ async def passenger_complaint(request: Request):
         "complaint":   complaint,
         "description": description,
         "passengers":  puv["passengers"] if puv else None,
-        "capacity":    puv["capacity"]   if puv else None,
+        "capacity":    pax_limit(puv)    if puv else None,
         "temp":        puv["temp"]       if puv else None,
         "reporter":    pax_user["username"],
         "timestamp":   ph_now_iso(),
@@ -3608,7 +3630,7 @@ def apply_sensor_update(payload: dict):
         puv['humidity'] = _as_float(payload["humidity"], puv.get('humidity'))
     puv['device_ts']      = int(time.time())     # the counter is online: shown on the driver dashboard
     puv['last_update']    = _stamp_now()
-    puv['is_violator']    = puv['passengers'] > puv['capacity']
+    puv['is_violator']    = puv['passengers'] > pax_limit(puv)
     puv['is_overheating'] = puv.get('temp', 0) >= HOT_C
     logs = vehicle_log_rows(puv, before, bool(coords))
     db_save_puv(puv['id'], puv)
@@ -3636,7 +3658,7 @@ def vehicle_log_rows(puv: dict, before: dict, new_fix: bool) -> list:
                                                **{"driver": puv.get("shift_driver", ""), "driver_name": puv.get("shift_driver_name", "")}}))
         rows.append(("status", pid, now, {"event": "online", "plate": puv.get("plate"), **who}))
         puv["shift_start"], puv["shift_driver"], puv["shift_driver_name"] = int(now), who["driver"], who["driver_name"]
-    pax, cap, temp = puv.get("passengers", 0), puv.get("capacity", 0), puv.get("temp", 0)
+    pax, cap, temp = puv.get("passengers", 0), pax_limit(puv), puv.get("temp", 0)
     if bool(puv["is_violator"]) != bool(before.get("is_violator")):
         rows.append(("status", pid, now, {"event": "overload_start" if puv["is_violator"] else "overload_end",
                                           "plate": puv.get("plate"), "passengers": pax, "capacity": cap, **who}))

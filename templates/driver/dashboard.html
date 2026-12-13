@@ -225,12 +225,12 @@
             <div id="ws-status" class="live-badge" data-state="connecting" style="position:absolute;top:20px;left:24px;"><span class="dot"></span><span class="ws-status-text">Connecting…</span></div>
             <div id="last-update" style="position:absolute;top:20px;right:24px;font-size:11px;font-weight:600;color:var(--text-muted);">Updated {{ puv.last_update }}</div>
             <div class="panel-label">Current Passengers</div>
-            <div id="pass-count" class="passenger-count {{ 'danger' if puv.passengers > puv.capacity else 'safe' }}">
+            <div id="pass-count" class="passenger-count {{ 'danger' if puv.passengers > pax_limit(puv) else 'safe' }}">
                 <span id="curr-val">{{ puv.passengers }}</span>
-                <span class="passenger-denom">/<span id="cap-val">{{ puv.capacity }}</span></span>
+                <span class="passenger-denom">/<span id="cap-val">{{ pax_limit(puv) }}</span></span>
             </div>
-            <div id="status-pill" class="status-pill {{ 'danger' if puv.passengers > puv.capacity else 'safe' }}">
-                {% if puv.passengers > puv.capacity %}
+            <div id="status-pill" class="status-pill {{ 'danger' if puv.passengers > pax_limit(puv) else 'safe' }}">
+                {% if puv.passengers > pax_limit(puv) %}
                 <i class="fa-solid fa-triangle-exclamation"></i> OVERLOAD WARNING
                 {% else %}
                 <i class="fa-solid fa-circle-check"></i> SEATS AVAILABLE
@@ -356,7 +356,7 @@
         if (changed) { valEl.classList.remove('flash-update'); void valEl.offsetWidth; valEl.classList.add('flash-update'); }
     }
 
-    const HOT = {{ HOT_C }};   // cabin temperature that counts as too hot
+    const HOT = {{ HOT_C }};   // cabin temperature that counts as very warm
     function renderTemp(temp) {
         const t = Number(temp) || 0;
         let cls = 'safe', label = 'Normal · Cabin Temperature OK', border = 'var(--ok)';

@@ -39,7 +39,7 @@ import time
 import urllib.error
 import urllib.request
 
-HOT_C = 27.0   # cabin temperature that counts as too hot (same as the website)
+HOT_C = 27.0   # cabin temperature that counts as very warm (same as the website)
 
 # Bugo -> Igpit along C. M. Recto Avenue (from OpenStreetMap routing), a point every ~120 m
 ROUTE = [

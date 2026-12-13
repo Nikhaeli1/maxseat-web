@@ -93,8 +93,8 @@
     </thead>
     <tbody>
       {% for puv in puvs %}
-      {% set overload = puv.passengers > puv.capacity %}
-      {% set pct = (puv.passengers / puv.capacity * 100)|int if puv.capacity > 0 else 0 %}
+      {% set overload = puv.passengers > pax_limit(puv) %}
+      {% set pct = (puv.passengers / pax_limit(puv) * 100)|int if pax_limit(puv) > 0 else 0 %}
       {% set hot = puv.temp >= HOT_C %}
       <tr>
         <td>
@@ -108,7 +108,7 @@
         </td>
         <td>
           <div style="display:flex;align-items:center;gap:10px;">
-            <span style="font-weight:700;font-size:13px;color:{{ 'var(--danger-ink)' if overload else 'var(--text-main)' }};"><span data-puv="{{ puv.id }}" data-f="passengers">{{ puv.passengers }}</span>/{{ puv.capacity }}</span>
+            <span style="font-weight:700;font-size:13px;color:{{ 'var(--danger-ink)' if overload else 'var(--text-main)' }};"><span data-puv="{{ puv.id }}" data-f="passengers">{{ puv.passengers }}</span>/{{ pax_limit(puv) }}</span>
             <div class="load-bar">
               <div class="load-fill" data-puv="{{ puv.id }}" data-f="bar" style="width:{{ [pct,100]|min }}%;background:{{ 'var(--mango)' if overload else ('var(--mango-soft)' if pct >= 80 else 'var(--ok)') }};"></div>
             </div>
@@ -155,13 +155,13 @@
     </div>
     {% set has_violations = [] %}
     {% for puv in puvs %}
-      {% if puv.passengers > puv.capacity %}
+      {% if puv.passengers > pax_limit(puv) %}
       {% set _ = has_violations.append(1) %}
       <div class="activity-item">
         <div class="activity-dot" style="background:var(--mango);box-shadow:0 0 6px var(--mango);"></div>
         <div>
           <div style="font-size:13px;font-weight:700;">{{ puv.plate }} · Overloaded</div>
-          <div style="font-size:11px;color:var(--text-muted);"><span data-puv="{{ puv.id }}" data-f="passengers">{{ puv.passengers }}</span>/{{ puv.capacity }} pax · <span data-puv="{{ puv.id }}" data-f="loc">{{ puv.loc_name }}</span></div>
+          <div style="font-size:11px;color:var(--text-muted);"><span data-puv="{{ puv.id }}" data-f="passengers">{{ puv.passengers }}</span>/{{ pax_limit(puv) }} pax · <span data-puv="{{ puv.id }}" data-f="loc">{{ puv.loc_name }}</span></div>
           <div style="font-size:11px;color:var(--text-muted);"><span data-puv="{{ puv.id }}" data-f="updated">{{ puv.last_update }}</span></div>
         </div>
       </div>
@@ -193,8 +193,8 @@
 <script>
 var puvData = JSON.parse(document.getElementById('coop-puv-data').textContent);
 var map = MaxSeatMap.create('coop-map', { fitAll: function () { return MaxSeatLive.trackedPuvs(); } });
-function coopColor(p) { return p.passengers > p.capacity ? '#C6F24E' : (p.temp >= {{ HOT_C }} ? '#DDF79A' : '#2F6F5A'); }
-function coopPopup(p) { return '<strong>'+esc(p.plate)+'</strong><br>'+esc(p.driver)+'<br>'+esc(p.passengers)+'/'+esc(p.capacity)+' pax<br>'+esc(p.temp)+'°C'+MaxSeatMap.noGpsNote(p); }
+function coopColor(p) { return p.passengers > (p.limit ?? p.capacity) ? '#C6F24E' : (p.temp >= {{ HOT_C }} ? '#DDF79A' : '#2F6F5A'); }
+function coopPopup(p) { return '<strong>'+esc(p.plate)+'</strong><br>'+esc(p.driver)+'<br>'+esc(p.passengers)+'/'+esc(p.limit ?? p.capacity)+' pax<br>'+esc(p.temp)+'°C'+MaxSeatMap.noGpsNote(p); }
 function addCoopMarker(p) {
   if (!map) return;
   var m = L.circleMarker(MaxSeatMap.position(p), MaxSeatMap.style(p, coopColor, 12))

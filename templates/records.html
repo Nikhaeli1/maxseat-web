@@ -36,7 +36,7 @@
     </thead>
     <tbody data-live="records-rows">
       {% for p in puvs %}
-      {% set overloaded   = p.passengers > p.capacity %}
+      {% set overloaded   = p.passengers > pax_limit(p) %}
       {% set overheating  = p.get('temp', 0) >= HOT_C %}
       <tr>
         <td>
@@ -47,7 +47,7 @@
         <td>
           {% if overloaded %}
           <span class="badge badge-red" style="margin-bottom:4px;">
-            <i class="fa-solid fa-users"></i> Overload (<span data-puv="{{ p.id }}" data-f="passengers">{{ p.passengers }}</span>/{{ p.capacity }})
+            <i class="fa-solid fa-users"></i> Overload (<span data-puv="{{ p.id }}" data-f="passengers">{{ p.passengers }}</span>/{{ pax_limit(p) }})
           </span>
           {% endif %}
           {% if overheating %}
