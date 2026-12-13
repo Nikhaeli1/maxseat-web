@@ -21,6 +21,10 @@
   .pr-acts { margin-top: 8px; max-width: 260px; border-left: 3px solid var(--accent-ink); padding-left: 9px; }
   .pr-acts-h { font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .4px; color: var(--text-muted); }
   .pr-act { font-size: 13px; margin-top: 4px; line-height: 1.35; }
+  .pr-photos { margin-top: 10px; }
+  .pr-thumbs { display: flex; gap: 8px; margin-top: 5px; }
+  .pr-thumbs a { display: flex; flex-direction: column; gap: 3px; text-decoration: none; color: var(--text-muted); font-size: 11.5px; font-weight: 700; }
+  .pr-thumbs img { width: 92px; height: 68px; object-fit: cover; border-radius: 10px; border: 1px solid var(--border-color); background: var(--hover-bg); }
 </style>
 
 <div class="page-row">
@@ -80,6 +84,18 @@
                     <span class="badge {{ badge[st] }}"><i class="fa-solid {{ icons[st] }}"></i> {{ labels[st] }}</span>
                     {% if c.status_at and st != 'open' %}<div class="pr-meta">{{ c.status_at|replace('T', ' ')|truncate(16, True, '') }}</div>{% endif %}
                     {% if c.note %}<div class="pr-note"><b>Action taken:</b> {{ c.note }}</div>{% endif %}
+                    {% if can_update and c.photos %}
+                    <div class="pr-photos">
+                        <div class="pr-acts-h">Proof photos</div>
+                        <div class="pr-thumbs">
+                            {% for ph in c.photos %}
+                            <a href="/report_photos/{{ ph.id }}" target="_blank" rel="noopener" title="{{ ph.label }} · {{ ph.by_name }} · {{ (ph.at or '')|replace('T', ' ')|truncate(16, True, '') }}">
+                                <img src="/report_photos/{{ ph.id }}" alt="{{ ph.label }} photo for {{ c.serial }}" loading="lazy"><span>{{ ph.label }}</span>
+                            </a>
+                            {% endfor %}
+                        </div>
+                    </div>
+                    {% endif %}
                     {% set acts = c.actions_done or [] %}
                     {% if acts %}
                     <div class="pr-acts">

@@ -129,6 +129,18 @@ class DBAvatar(Base):
     image        = Column(LargeBinary, nullable=False)
 
 
+class DBReportPhoto(Base):
+    """Proof photos a field officer takes when resolving a passenger report:
+    the plate number and the PUV itself. Vercel can't keep files on disk, so they go here."""
+    __tablename__ = "ms_report_photos"
+    id           = Column(Integer, primary_key=True, autoincrement=True)
+    serial       = Column(String, index=True, nullable=False)
+    kind         = Column(String, nullable=False)
+    content_type = Column(String, nullable=False)
+    image        = Column(LargeBinary, nullable=False)
+    created      = Column(Float, nullable=False)
+
+
 class DBRecord(Base):
     """Things that pile up over time, one row each:
     kind "status"   – a vehicle's sensor box went online/offline, overload or heat started/ended
@@ -393,6 +405,41 @@ class TokenStore:
         except Exception as e:
             print(f"[DB] token list error: {e}")
             return []
+
+
+# ── Passenger report proof photos ───────────────────────────────────────────
+def db_save_report_photo(serial: str, kind: str, content_type: str, image: bytes) -> int:
+    try:
+        with SessionLocal() as session:
+            row = DBReportPhoto(serial=serial, kind=kind, content_type=content_type, image=image, created=time.time())
+            session.add(row)
+            session.commit()
+            return row.id
+    except Exception as e:
+        print(f"[DB] db_save_report_photo error: {e}")
+        raise   # never pretend data was saved
+
+
+def db_load_report_photo(photo_id: int):
+    """Returns (serial, content_type, bytes) or None."""
+    try:
+        with SessionLocal() as session:
+            row = session.get(DBReportPhoto, int(photo_id))
+            return (row.serial, row.content_type, row.image) if row else None
+    except Exception as e:
+        print(f"[DB] db_load_report_photo error: {e}")
+        return None
+
+
+def db_delete_report_photo(photo_id: int):
+    try:
+        with SessionLocal() as session:
+            row = session.get(DBReportPhoto, int(photo_id))
+            if row:
+                session.delete(row)
+                session.commit()
+    except Exception as e:
+        print(f"[DB] db_delete_report_photo error: {e}")
 
 
 # ── Profile pictures ────────────────────────────────────────────────────────

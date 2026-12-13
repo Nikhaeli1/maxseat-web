@@ -20,6 +20,7 @@ from database import (
     db_append_citation, db_load_citations,
     db_append_complaint, db_load_complaints, db_update_complaint,
     db_save_avatar, db_load_avatar, db_delete_avatar,
+    db_save_report_photo, db_load_report_photo, db_delete_report_photo,
     db_add_records, db_update_record, db_get_record, db_load_records, db_prune_records,
     TokenStore, DB_KIND, DB_URL_SOURCE, DB_ENV_NAMES, db_live_snapshot,
 )
@@ -1052,6 +1053,7 @@ HELP_GUIDES = {
          "steps": ["New reports are at the top.",
                    "Press Send officer to send a field officer to a report. Officers only see a report in the app after you send them.",
                    "What the vehicle's cooperative did, like reprimanding the driver, shows under the status.",
+                   "When an officer resolves a report on the app, they take two photos: the plate number and the PUV. Press a photo to see it full size.",
                    "Press Mark reviewed once you have looked at a report.",
                    "Press Resolve when it has been handled, and write what was done. Press Reopen if it needs more work."]},
         {"title": "Violation records", "icon": "fa-database", "href": "/records",
@@ -3177,7 +3179,7 @@ async def passenger_my_complaints(request: Request):
     pax_user = get_passenger_user(request)
     if not pax_user:
         return JSONResponse({"error": "Unauthorized."}, status_code=401)
-    mine = [{**{k: v for k, v in c.items() if k not in ("status_by", "dispatch", "actions_done")},
+    mine = [{**{k: v for k, v in c.items() if k not in ("status_by", "dispatch", "actions_done", "photos")},
              "actions_done": public_actions(c)}
             for c in complaints_db if c.get("reporter") == pax_user["username"]]
     mine.sort(key=lambda c: c.get("timestamp", ""), reverse=True)   # newest first
@@ -3199,6 +3201,15 @@ COOP_REPORT_ACTIONS = {
     "suspended":   "Suspended the driver",
     "other":       "Other action",
 }
+
+# Proof an officer responded: photos they take before resolving a report in the app
+REPORT_PHOTO_KINDS = {"plate": "Plate number", "vehicle": "The PUV"}
+MAX_REPORT_PHOTO   = 4 * 1024 * 1024        # Vercel takes at most 4.5 MB per request
+
+def missing_photos(c: dict) -> list:
+    """Proof photos a report still needs before an officer can resolve it in the app."""
+    have = {p.get("kind") for p in (c.get("photos") or []) if isinstance(p, dict)}
+    return [label for kind, label in REPORT_PHOTO_KINDS.items() if kind not in have]
 
 def public_actions(c: dict) -> list:
     """A report's actions done, without staff usernames (safe for the passenger app)."""
@@ -3354,6 +3365,62 @@ async def ltfrb_report_dispatch_cancel(serial: str, request: Request):
     await notify_data_changed("complaints")
     return JSONResponse({"success": True})
 
+@app.post("/api/mobile/passenger-reports/{serial}/photo")
+async def mobile_report_photo(serial: str, request: Request, kind: str = Form(...), photo: UploadFile = File(...)):
+    """A field officer's proof photo for a report they were sent to: kind "plate" or "vehicle".
+    A new photo of the same kind replaces the old one. Only the LTFRB can view them."""
+    mobile_user = get_mobile_user(request)
+    if not mobile_user:
+        return JSONResponse({"success": False, "error": "Unauthorized."}, status_code=401)
+    me = mobile_user.get("username", "")
+    serial = clean_text(serial, 40).upper()
+    record = next((c for c in complaints_db if c.get("serial") == serial), None)
+    if not record:
+        return JSONResponse({"success": False, "error": "That report no longer exists."}, status_code=404)
+    if not report_for_officer(record, me):
+        return JSONResponse({"success": False, "error": "The LTFRB hasn't sent you to this report."}, status_code=403)
+    kind = clean_text(kind, 20).lower()
+    if kind not in REPORT_PHOTO_KINDS:
+        return JSONResponse({"success": False, "error": "Photo must be of the plate number or the PUV."}, status_code=400)
+    ctype = (photo.content_type or "").lower().replace("image/jpg", "image/jpeg")
+    data = await photo.read(MAX_REPORT_PHOTO + 1)
+    if len(data) > MAX_REPORT_PHOTO:
+        return JSONResponse({"success": False, "error": "That photo is too big. Please take it again."}, status_code=413)
+    magic = {"image/jpeg": b"\xff\xd8\xff", "image/png": b"\x89PNG\r\n\x1a\n"}
+    if ctype not in magic or not data.startswith(magic[ctype]):
+        return JSONResponse({"success": False, "error": "That file is not a photo."}, status_code=400)
+    try:
+        pid = db_save_report_photo(serial, kind, ctype, data)
+    except Exception:
+        return JSONResponse({"success": False, "error": "Couldn't save the photo. Please try again."}, status_code=503)
+    old = [p for p in (record.get("photos") or []) if isinstance(p, dict) and p.get("kind") == kind]
+    entry = {"id": pid, "kind": kind, "label": REPORT_PHOTO_KINDS[kind], "at": ph_now_iso(),
+             "by": me, "by_name": list_name(users.get(me, {})) or me}
+    photos = [p for p in (record.get("photos") or []) if isinstance(p, dict) and p.get("kind") != kind] + [entry]
+    try:
+        saved = db_update_complaint(serial, {"photos": photos})
+    except Exception as e:
+        print(f"[DB] report photo list failed: {e}")
+        db_delete_report_photo(pid)
+        return JSONResponse({"success": False, "error": "Couldn't save the photo. Please try again."}, status_code=503)
+    record.update(saved or {"photos": photos})
+    for p in old:
+        db_delete_report_photo(p.get("id"))
+    log_audit(me, f"REPORT_PHOTO: {serial} · {entry['label']}", request.client.host if request.client else "unknown", "blue")
+    await notify_data_changed("complaints")
+    return JSONResponse({"success": True, "photo": entry, "missing": missing_photos(record)})
+
+@app.get("/report_photos/{photo_id}")
+async def report_photo(photo_id: int, request: Request):
+    """A proof photo, for the LTFRB only."""
+    if get_role(request) != 'ltfrb':
+        return Response(status_code=403)
+    found = db_load_report_photo(photo_id)
+    if not found:
+        return Response(status_code=404)
+    _serial, ctype, image = found
+    return Response(content=image, media_type=ctype, headers={"Cache-Control": "private, max-age=3600"})
+
 @app.post("/api/coop/reports/{serial}/action")
 async def coop_report_action(serial: str, request: Request):
     """The cooperative records what it did about a report on one of its vehicles,
@@ -3421,6 +3488,9 @@ async def mobile_passenger_report_status(serial: str, request: Request):
         body = await request.json()
     except Exception:
         body = {}
+    if record and str((body or {}).get("status", "")).lower() == "resolved" and missing_photos(record):
+        return JSONResponse({"error": "Take a photo of the " + " and ".join(m.lower() for m in missing_photos(record))
+                                      + " first, to show you responded.", "missing_photos": missing_photos(record)}, status_code=400)
     return await set_report_status(serial, body if isinstance(body, dict) else {},
                                    mobile_user["username"],
                                    request.client.host if request.client else "unknown")
