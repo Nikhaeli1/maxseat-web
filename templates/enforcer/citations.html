@@ -44,7 +44,7 @@
                         {{ c.officer }}
                     </div>
                 </td>
-                <td style="font-weight:700;">{{ c.fine }}</td>
+                <td style="font-weight:700;">{{ c.fine }}{% set pn = penalty_note(c) %}{% if pn %}<div style="font-size:12px;font-weight:500;color:var(--text-muted);">{{ pn }}</div>{% endif %}</td>
                 <td style="font-size:13px;color:var(--text-muted);">{{ c.date }}</td>
                 <td>
                     {% if c.status == 'RESOLVED' %}

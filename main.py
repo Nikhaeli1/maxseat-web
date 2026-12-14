@@ -1059,7 +1059,9 @@ HELP_GUIDES = {
         {"title": "Violation records", "icon": "fa-database", "href": "/records",
          "what": "Every overloading and high temperature incident the sensors caught.", "steps": ["Scroll or search to find a vehicle's past incidents."]},
         {"title": "Enforcement actions", "icon": "fa-ticket", "href": "/citations",
-         "what": "Every warning, ticket and hold that field officers filed on the app.", "steps": ["Each line shows the vehicle, what the officer did, the fine, and its status.", "Cabin temperature alone has no fine."]},
+         "what": "Every warning, ticket and hold that field officers filed on the app.", "steps": ["Each line shows the vehicle, what the officer did, the fine, and its status.",
+                   "A ticket or hold for overloading is fined by the driver's offense: ₱20,000 (1st, 1-month license suspension), ₱50,000 (2nd, 3 months), ₱100,000 (3rd, 6 months), ₱200,000 (4th and later, license revoked).",
+                   "Warnings and cabin temperature alone have no fine."]},
         {"title": "Seat approvals", "icon": "fa-chair", "href": "/ltfrb/seating",
          "what": "Cooperatives send each vehicle's seating setup here. A change is only used after you approve it.",
          "steps": ["Compare Approved now with Asking for on each request.", "Check that the numbers match what the vehicle's franchise allows.",
@@ -1742,12 +1744,12 @@ async def admin_enforcement_actions(request: Request):
         rows.append([C(report_engine.fmt_when(r["at"]) if r["at"] else r["date"]), C(r["serial"], mono=True),
                      _veh_cell(r["plate"], r["company"]), C(r["action_label"], tone=tone.get(r["action"], "gray")),
                      C(", ".join(why.get(v, v) for v in r["violations"]) or "—"),
-                     C(r["officer_name"], r["agency"]), C(r["fine"] or "—"),
+                     C(r["officer_name"], r["agency"]), C(r["fine"] or "—", r["penalty"]),
                      C(r["status"].title(), tone="green" if r["status"] in ("PAID", "RESOLVED") else "yellow"),
                      C("" if r["photos"] else "—", photos=r["photos"]),
                      C("App" if c.get("source") == "mobile" else "Website")])
     cards = [{"label": "All actions", "value": len(rows), "sub": "by field officers", "tone": "blue"},
-             {"label": "Citation tickets", "value": counts.get("ticket", 0), "sub": "₱5,000 each", "tone": "yellow"},
+             {"label": "Citation tickets", "value": counts.get("ticket", 0), "sub": "₱20,000 and up, by offense", "tone": "yellow"},
              {"label": "Hold / flag", "value": counts.get("apprehend", 0), "sub": "vehicle held", "tone": "red"},
              {"label": "Warnings", "value": counts.get("warning", 0), "sub": "no fine", "tone": "gray"}]
     return _admin_view(request, title="Enforcement actions", subtitle="Every warning, ticket and hold field officers filed.",
@@ -2818,6 +2820,7 @@ def _record_row(c: dict, me: str) -> dict:
         "temp":         c.get("temp"),
         "loc_name":     c.get("loc_name", ""),
         "fine":         c.get("fine", ""),
+        "penalty":      penalty_note(c),
         "report":       c.get("report", ""),
         "photos":       [{"id": p.get("id"), "kind": p.get("kind"), "label": p.get("label")}
                          for p in (c.get("photos") or []) if isinstance(p, dict) and p.get("id")],
@@ -2896,7 +2899,42 @@ def next_citation_serial() -> str:
             top = max(top, int(m.group(1)))
     return f"CT-{max(top, len(citations_db)) + 1:04d}-M"
 
-FINES = {"ticket": "₱5,000.00", "apprehend": "₱10,000.00", "warning": "₱0.00"}
+# Overloading penalties per driver, rising with each offense (proposed legislation, Tulfo 2026,
+# as cited in the MaxSeat Alert manuscript). A ticket or a hold uses this schedule; a warning has no fine.
+OVERLOAD_PENALTIES = [
+    ("₱20,000.00",  "1-month license suspension"),
+    ("₱50,000.00",  "3-month license suspension"),
+    ("₱100,000.00", "6-month license suspension"),
+    ("₱200,000.00", "license revoked"),
+]
+
+def _ordinal(n: int) -> str:
+    return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+
+def offender_key(c: dict) -> str:
+    """Who an offense counts against: the driver's account, else their name, else the plate."""
+    if c.get("driver_id"):
+        return "id:" + str(c["driver_id"])
+    name = (c.get("driver") or "").strip()
+    if name and name.lower() not in ("unassigned", "—", "-", "none"):
+        return "name:" + name.lower()
+    return "plate:" + (c.get("plate") or "").upper()
+
+def penalty_for(key: str):
+    """(offense number, fine, license penalty) for this driver's next fined offense."""
+    prior = sum(1 for c in citations_db
+                if offender_key(c) == key and report_engine.fine_amount(c.get("fine")) > 0)
+    n = prior + 1
+    fine, suspension = OVERLOAD_PENALTIES[min(n, len(OVERLOAD_PENALTIES)) - 1]
+    return n, fine, suspension
+
+def penalty_note(c: dict) -> str:
+    """e.g. "2nd offense · 3-month license suspension" (empty when there is no fine)."""
+    if not c.get("offense") or report_engine.fine_amount(c.get("fine")) <= 0:
+        return ""
+    return f"{_ordinal(int(c['offense']))} offense · {c.get('suspension', '')}".rstrip(" ·")
+
+templates.env.globals["penalty_note"] = penalty_note     # shown under the fine on the citation pages
 
 def file_enforcement_action(officer: dict, plate: str, action: str, notes: str, photos: list,
                             violations: list, snapshot: dict, report: str = "", serial: str = "") -> dict:
@@ -2904,10 +2942,15 @@ def file_enforcement_action(officer: dict, plate: str, action: str, notes: str, 
     and when they resolve a passenger report. It then shows in the officer's Records
     (My actions), the LTFRB's and admin's Enforcement actions, and the cooperative's page.
     The action is saved as the officer picked it, so it counts under that kind in Records.
-    No fine when the cabin temperature is the only violation."""
+    A ticket or hold is fined by the driver's offense count (OVERLOAD_PENALTIES).
+    No fine for a warning, or when the cabin temperature is the only violation."""
     temp_only = violations == ["THERMAL"]
-    fine = "₱0.00" if temp_only else FINES.get(action, "₱0.00")
     puv = next((p for p in puv_database if (p.get("plate") or "").upper() == plate.upper()), None) or {}
+    driver_id = puv.get("username") or ""
+    driver = (puv.get("driver") if puv.get("driver") not in (None, "", "Unassigned") else snapshot.get("driver")) or ""
+    offense, fine, suspension = None, "₱0.00", ""
+    if action in ("ticket", "apprehend") and not temp_only:
+        offense, fine, suspension = penalty_for(offender_key({"driver_id": driver_id, "driver": driver, "plate": plate}))
     citation = {
         "serial":  serial or next_citation_serial(),
         "plate":   plate,
@@ -2926,7 +2969,11 @@ def file_enforcement_action(officer: dict, plate: str, action: str, notes: str, 
         "temp":       snapshot.get("temp"),       "loc_name": snapshot.get("loc_name", ""),
         "violations": violations,
         "photos":     photos,
+        "driver":     driver,
+        "driver_id":  driver_id,
     }
+    if offense:
+        citation.update({"offense": offense, "suspension": suspension})
     if report:
         citation["report"] = report          # the passenger report this answers
     db_append_citation(citation)             # save first: never say it was filed if it wasn't
@@ -3002,8 +3049,10 @@ async def mobile_intercept(request: Request):
         "plate":   plate,
         "action":  action,
         "fine":    fine,
+        "penalty": penalty_note(citation),
         "message": f"Interception report {serial} submitted successfully."
-                   + (" No fine: cabin temperature only." if temp_only else ""),
+                   + (" No fine: cabin temperature only." if temp_only and action != "warning" else "")
+                   + (f" Fine {fine}, {penalty_note(citation)}." if penalty_note(citation) else ""),
     })
 
 # ==========================================
@@ -3617,10 +3666,13 @@ async def mobile_passenger_report_status(serial: str, request: Request):
                                                f"{citation['action'].upper()} · {citation['serial']}", ip, "red")
             await notify_data_changed("citations")
         extra = {"enforcement": {"serial": citation["serial"], "action": citation["action"],
-                                 "action_label": ACTION_LABELS[citation["action"]], "fine": citation["fine"]}}
+                                 "action_label": ACTION_LABELS[citation["action"]], "fine": citation["fine"],
+                                 "penalty": penalty_note(citation)}}
         reply = {"citation": citation["serial"], "action": citation["action"],
                  "action_label": ACTION_LABELS[citation["action"]], "fine": citation["fine"],
-                 "no_fine_reason": "cabin temperature only" if citation["fine"] == "₱0.00" and citation["violations"] == ["THERMAL"] else ""}
+                 "penalty": penalty_note(citation),
+                 "no_fine_reason": "cabin temperature only" if citation["fine"] == "₱0.00" and citation["violations"] == ["THERMAL"]
+                                   and citation["action"] != "warning" else ""}
     elif record and resolving and action == "none":
         extra = {"enforcement": {"action": "none", "action_label": "No violation found"}}
     return await set_report_status(serial, body, mobile_user["username"], ip, extra=extra, reply_extra=reply)
