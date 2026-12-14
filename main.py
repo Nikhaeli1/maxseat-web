@@ -2903,10 +2903,9 @@ def file_enforcement_action(officer: dict, plate: str, action: str, notes: str, 
     """Save a warning, ticket or hold by a field officer. Used when they Respond to a vehicle
     and when they resolve a passenger report. It then shows in the officer's Records
     (My actions), the LTFRB's and admin's Enforcement actions, and the cooperative's page.
-    No fine when the cabin temperature is the only violation (a ticket becomes a warning)."""
+    The action is saved as the officer picked it, so it counts under that kind in Records.
+    No fine when the cabin temperature is the only violation."""
     temp_only = violations == ["THERMAL"]
-    if temp_only and action == "ticket":
-        action = "warning"
     fine = "₱0.00" if temp_only else FINES.get(action, "₱0.00")
     puv = next((p for p in puv_database if (p.get("plate") or "").upper() == plate.upper()), None) or {}
     citation = {
