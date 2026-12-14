@@ -169,7 +169,7 @@ EVENT_WORDS = {
     "PASSENGER_COMPLAINT": "Passenger sent a report", "CONFIRM_SENT": "Sent a confirmation code",
     "CONFIRMED": "Confirmed their contact details", "SHIFT": "Changed shift status",
     "PASSENGER_REPORT_OPEN": "Reopened a passenger report", "PASSENGER_REPORT_REVIEWED": "Marked a passenger report under review",
-    "PASSENGER_REPORT_RESOLVED": "Resolved a passenger report",
+    "PASSENGER_REPORT_RESOLVED": "Resolved a passenger report", "REPORT_ACTION": "Filed a warning, ticket or hold on a passenger report",
     "VEHICLE_ADDED": "Added a vehicle", "CAPACITY_REQUEST": "Sent a seating setup to the LTFRB",
     "SEAT_APPROVED": "Approved a seating setup", "SEAT_REJECTED": "Turned down a seating setup",
     "DISPATCH_ISSUED": "Sent a dispatch order", "DISPATCH_CANCELLED": "Cancelled a dispatch order",
@@ -2818,6 +2818,7 @@ def _record_row(c: dict, me: str) -> dict:
         "temp":         c.get("temp"),
         "loc_name":     c.get("loc_name", ""),
         "fine":         c.get("fine", ""),
+        "report":       c.get("report", ""),
         "photos":       [{"id": p.get("id"), "kind": p.get("kind"), "label": p.get("label")}
                          for p in (c.get("photos") or []) if isinstance(p, dict) and p.get("id")],
     }
@@ -2828,7 +2829,8 @@ async def mobile_records(request: Request):
     username, user = _enforcer_account(request)
     if not username:
         return user
-    rows = [_record_row(c, username) for c in reversed(citations_db)]
+    newest = sorted(enumerate(citations_db), key=lambda ic: (ic[1].get("at") or ic[1].get("date") or "", ic[0]), reverse=True)
+    rows = [_record_row(c, username) for _, c in newest]
     mine = [r for r in rows if r["mine"]]
     counts = {k: sum(1 for r in mine if r["action"] == k) for k in ACTION_LABELS}
     return JSONResponse({"success": True, "violations": rows[:300], "mine": mine[:300],
@@ -2884,6 +2886,54 @@ async def mobile_dispatch(request: Request):
               for p in puv_database if open_dispatch(p)]
     return JSONResponse({"success": True, "dispatch_orders": orders, "total": len(orders), "ltfrb_orders": issued})
 
+def next_citation_serial() -> str:
+    """Next free CT-####-M number. Counting up from the highest one keeps numbers unique
+    even if a record was removed or this server's copy of the list is a little behind."""
+    top = 0
+    for c in citations_db:
+        m = re.match(r"CT-(\d+)", str(c.get("serial", "")))
+        if m:
+            top = max(top, int(m.group(1)))
+    return f"CT-{max(top, len(citations_db)) + 1:04d}-M"
+
+FINES = {"ticket": "₱5,000.00", "apprehend": "₱10,000.00", "warning": "₱0.00"}
+
+def file_enforcement_action(officer: dict, plate: str, action: str, notes: str, photos: list,
+                            violations: list, snapshot: dict, report: str = "", serial: str = "") -> dict:
+    """Save a warning, ticket or hold by a field officer. Used when they Respond to a vehicle
+    and when they resolve a passenger report. It then shows in the officer's Records
+    (My actions), the LTFRB's and admin's Enforcement actions, and the cooperative's page.
+    No fine when the cabin temperature is the only violation (a ticket becomes a warning)."""
+    temp_only = violations == ["THERMAL"]
+    if temp_only and action == "ticket":
+        action = "warning"
+    fine = "₱0.00" if temp_only else FINES.get(action, "₱0.00")
+    puv = next((p for p in puv_database if (p.get("plate") or "").upper() == plate.upper()), None) or {}
+    citation = {
+        "serial":  serial or next_citation_serial(),
+        "plate":   plate,
+        "company": puv.get("company") or snapshot.get("company") or "Unknown",
+        "officer": officer["username"],
+        "agency":  officer.get("agency", ""),
+        "fine":    fine,
+        "status":  "PENDING" if action in ("ticket", "apprehend") and fine != "₱0.00" else "RESOLVED",
+        "date":    datetime.date.today().isoformat(),
+        "at":      ph_now_iso(),
+        "notes":   notes,
+        "source":  "mobile",
+        "action":  action,
+        # What the PUV looked like when the enforcer acted (for Violation Records)
+        "passengers": snapshot.get("passengers"), "capacity": snapshot.get("capacity"),
+        "temp":       snapshot.get("temp"),       "loc_name": snapshot.get("loc_name", ""),
+        "violations": violations,
+        "photos":     photos,
+    }
+    if report:
+        citation["report"] = report          # the passenger report this answers
+    db_append_citation(citation)             # save first: never say it was filed if it wasn't
+    citations_db.append(citation)
+    return citation
+
 @app.post("/api/mobile/intercept")
 async def mobile_intercept(request: Request):
     mobile_user = get_mobile_user(request)
@@ -2919,7 +2969,7 @@ async def mobile_intercept(request: Request):
         if not ctype:
             return JSONResponse({"success": False, "error": f"{label}: {blob}"}, status_code=400)
         shots[kind] = (ctype, blob)
-    serial = f"CT-{len(citations_db)+1:04d}-M"
+    serial = next_citation_serial()
     me = mobile_user["username"]
     photos = []
     try:
@@ -2929,35 +2979,20 @@ async def mobile_intercept(request: Request):
         for ph in photos:
             db_delete_report_photo(ph["id"])
         return JSONResponse({"success": False, "error": "Couldn't save the photos. Please try again."}, status_code=503)
-    fine_map = {"ticket": "₱5,000.00", "apprehend": "₱10,000.00", "warning": "₱0.00"}
     puv = next((p for p in puv_database if p["plate"] == plate), None) or {}
     violations = [v for v, hit in (("OVERLOAD", (puv.get("passengers") or 0) > pax_limit(puv) > 0),
                                    ("THERMAL",  (puv.get("temp") or 0) >= HOT_C)) if hit]
     temp_only = violations == ["THERMAL"]          # no fines for cabin temperature
-    if temp_only and action == "ticket":
-        action = "warning"
-    fine = "₱0.00" if temp_only else fine_map.get(action, "₱0.00")
-    citation = {
-        "serial":  serial,
-        "plate":   plate,
-        "company": puv.get("company", "Unknown"),
-        "officer": mobile_user["username"],
-        "agency":  mobile_user.get("agency", ""),
-        "fine":    fine,
-        "status":  "PENDING" if action in ("ticket", "apprehend") and fine != "₱0.00" else "RESOLVED",
-        "date":    datetime.date.today().isoformat(),
-        "at":      ph_now_iso(),
-        "notes":   notes,
-        "source":  "mobile",
-        "action":  action,
-        # What the PUV looked like when the enforcer acted (for Violation Records)
-        "passengers": puv.get("passengers"), "capacity": pax_limit(puv),
-        "temp":       puv.get("temp"),       "loc_name": puv.get("loc_name", ""),
-        "violations": violations,
-        "photos":     photos,
-    }
-    citations_db.append(citation)
-    db_append_citation(citation)
+    snapshot = {"passengers": puv.get("passengers"), "capacity": pax_limit(puv),
+                "temp": puv.get("temp"), "loc_name": puv.get("loc_name", "")}
+    try:
+        citation = file_enforcement_action(mobile_user, plate, action, notes, photos, violations, snapshot,
+                                           serial=serial)
+    except Exception:
+        for ph in photos:
+            db_delete_report_photo(ph["id"])
+        return JSONResponse({"success": False, "error": "Couldn't save the report. Please try again."}, status_code=503)
+    action, fine = citation["action"], citation["fine"]
     if puv:
         close_dispatch(puv, "handled", mobile_user["username"], serial)   # the order this answers, if any
     log_audit(mobile_user["username"], f"MOBILE_INTERCEPT: {plate} · {action.upper()}", request.client.host if request.client else "unknown", "red")
@@ -3320,8 +3355,10 @@ async def passenger_reports_page(request: Request, status: str = "all"):
     })
 
 
-async def set_report_status(serial: str, body: dict, username: str, ip: str) -> JSONResponse:
-    """Mark a passenger report open / reviewed / resolved (website and LTFRB mobile app)."""
+async def set_report_status(serial: str, body: dict, username: str, ip: str,
+                            extra: dict = None, reply_extra: dict = None) -> JSONResponse:
+    """Mark a passenger report open / reviewed / resolved (website and LTFRB mobile app).
+    extra: more fields to save on the report; reply_extra: more fields for the answer."""
     new_status = clean_text(body.get("status", ""), 20).lower()
     if new_status not in REPORT_STATUSES:
         return JSONResponse({"error": "Status must be open, reviewed or resolved."}, status_code=400)
@@ -3336,6 +3373,7 @@ async def set_report_status(serial: str, body: dict, username: str, ip: str) -> 
     }
     if "note" in body:
         changes["note"] = clean_text(body.get("note", ""), 300)
+    changes.update(extra or {})
     try:
         saved = db_update_complaint(serial, changes)
     except Exception as e:
@@ -3346,7 +3384,8 @@ async def set_report_status(serial: str, body: dict, username: str, ip: str) -> 
               ip, "green" if new_status == "resolved" else "blue")
     await notify_data_changed("complaints")
     return JSONResponse({"success": True, "serial": serial, "status": new_status,
-                         "status_at": record.get("status_at"), "note": record.get("note", "")})
+                         "status_at": record.get("status_at"), "note": record.get("note", ""),
+                         **(reply_extra or {})})
 
 
 @app.post("/api/complaints/{serial}/status")
@@ -3452,8 +3491,10 @@ async def mobile_report_photo(serial: str, request: Request, kind: str = Form(..
         db_delete_report_photo(pid)
         return JSONResponse({"success": False, "error": "Couldn't save the photo. Please try again."}, status_code=503)
     record.update(saved or {"photos": photos})
+    in_use = {ph.get("id") for c in citations_db for ph in (c.get("photos") or []) if isinstance(ph, dict)}
     for p in old:
-        db_delete_report_photo(p.get("id"))
+        if p.get("id") not in in_use:          # an enforcement action may still show this photo
+            db_delete_report_photo(p.get("id"))
     log_audit(me, f"REPORT_PHOTO: {serial} · {entry['label']}", request.client.host if request.client else "unknown", "blue")
     await notify_data_changed("complaints")
     return JSONResponse({"success": True, "photo": entry, "missing": missing_photos(record)})
@@ -3548,12 +3589,42 @@ async def mobile_passenger_report_status(serial: str, request: Request):
         body = await request.json()
     except Exception:
         body = {}
-    if record and str((body or {}).get("status", "")).lower() == "resolved" and missing_photos(record):
+    body = body if isinstance(body, dict) else {}
+    resolving = str(body.get("status", "")).lower() == "resolved"
+    if record and resolving and missing_photos(record):
         return JSONResponse({"error": "Take a photo of the " + " and ".join(m.lower() for m in missing_photos(record))
                                       + " first, to show you responded.", "missing_photos": missing_photos(record)}, status_code=400)
-    return await set_report_status(serial, body if isinstance(body, dict) else {},
-                                   mobile_user["username"],
-                                   request.client.host if request.client else "unknown")
+    ip = request.client.host if request.client else "unknown"
+    # What the officer did: a warning, ticket or hold is also saved as an enforcement action,
+    # so it shows in their Records (My actions) like one filed from Dispatch.
+    # "none" = no violation found. Older app versions send no action.
+    action = clean_text(str(body.get("action") or ""), 20).lower()
+    extra, reply = {}, {}
+    if record and resolving and action in ACTION_LABELS:
+        citation = next((c for c in citations_db if c.get("report") == record.get("serial")), None)
+        if not citation:                       # not filed yet (a retry never files it twice)
+            kind = record.get("complaint")
+            violations = ["OVERLOAD"] if kind == "overload" else ["THERMAL"] if kind == "thermal" else []
+            snapshot = {k: record.get(k) for k in ("passengers", "capacity", "temp", "loc_name", "company")}
+            try:
+                citation = file_enforcement_action(mobile_user, record.get("plate", ""), action,
+                                                   clean_text(body.get("note", ""), 1000),
+                                                   [p for p in (record.get("photos") or []) if isinstance(p, dict)],
+                                                   violations, snapshot, report=record.get("serial", ""))
+            except Exception as e:
+                print(f"[DB] report action save failed: {e}")
+                return JSONResponse({"error": "Couldn't save. Please try again."}, status_code=503)
+            log_audit(mobile_user["username"], f"REPORT_ACTION: {record.get('serial')} · {record.get('plate', '')} · "
+                                               f"{citation['action'].upper()} · {citation['serial']}", ip, "red")
+            await notify_data_changed("citations")
+        extra = {"enforcement": {"serial": citation["serial"], "action": citation["action"],
+                                 "action_label": ACTION_LABELS[citation["action"]], "fine": citation["fine"]}}
+        reply = {"citation": citation["serial"], "action": citation["action"],
+                 "action_label": ACTION_LABELS[citation["action"]], "fine": citation["fine"],
+                 "no_fine_reason": "cabin temperature only" if citation["fine"] == "₱0.00" and citation["violations"] == ["THERMAL"] else ""}
+    elif record and resolving and action == "none":
+        extra = {"enforcement": {"action": "none", "action_label": "No violation found"}}
+    return await set_report_status(serial, body, mobile_user["username"], ip, extra=extra, reply_extra=reply)
 
 @app.put("/api/passenger/profile")
 async def passenger_update_profile(request: Request):
