@@ -2997,6 +2997,8 @@ async def mobile_intercept(request: Request):
         except Exception:
             data = {}
         data = data if isinstance(data, dict) else {}
+        # The app sends the photos as base64 text: more reliable on phones than a file form
+        uploads = {"plate": b64_photo(data.get("plate_photo")), "vehicle": b64_photo(data.get("vehicle_photo"))}
     plate  = clean_text(data.get("plate") or "", 20)
     action = clean_text(data.get("action") or "", 20)
     notes  = clean_text(data.get("notes") or "", 1000)
@@ -3338,6 +3340,29 @@ async def read_proof_photo(upload):
         return None, "That file is not a photo."
     return ctype, data
 
+class _B64Photo:
+    """A photo the app sent as base64 text inside JSON (no file form needed), read like an upload."""
+    def __init__(self, data: bytes, content_type: str):
+        self.content_type, self._data = content_type, data
+    async def read(self, n: int = -1) -> bytes:
+        return self._data if n is None or n < 0 else self._data[:n]
+
+def b64_photo(value):
+    """_B64Photo from base64 text (optionally a data: URL), or None when nothing was sent."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text, ctype = value.strip(), "image/jpeg"
+    if text.startswith("data:"):
+        head, _, text = text.partition(",")
+        if "image/png" in head:
+            ctype = "image/png"
+    if len(text) > MAX_REPORT_PHOTO * 2:
+        return _B64Photo(b"\0" * (MAX_REPORT_PHOTO + 1), ctype)      # read_proof_photo says "too big"
+    try:
+        return _B64Photo(base64.b64decode(text), ctype)
+    except Exception:
+        return _B64Photo(b"", ctype)                                    # read_proof_photo says "not a photo"
+
 def photo_meta(pid: int, kind: str, me: str) -> dict:
     return {"id": pid, "kind": kind, "label": REPORT_PHOTO_KINDS[kind], "at": ph_now_iso(),
             "by": me, "by_name": list_name(users.get(me, {})) or me}
@@ -3506,12 +3531,26 @@ async def ltfrb_report_dispatch_cancel(serial: str, request: Request):
     return JSONResponse({"success": True})
 
 @app.post("/api/mobile/passenger-reports/{serial}/photo")
-async def mobile_report_photo(serial: str, request: Request, kind: str = Form(...), photo: UploadFile = File(...)):
+async def mobile_report_photo(serial: str, request: Request):
     """A field officer's proof photo for a report they were sent to: kind "plate" or "vehicle".
-    A new photo of the same kind replaces the old one. Only the LTFRB can view them."""
+    A new photo of the same kind replaces the old one. Only the LTFRB can view them.
+    Sent as a file form (kind, photo) or as JSON {kind, photo: base64}."""
     mobile_user = get_mobile_user(request)
     if not mobile_user:
         return JSONResponse({"success": False, "error": "Unauthorized."}, status_code=401)
+    if (request.headers.get("content-type") or "").startswith("multipart/form-data"):
+        form  = await request.form()
+        kind  = form.get("kind") or ""
+        photo = form.get("photo")
+    else:
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        body  = body if isinstance(body, dict) else {}
+        kind  = body.get("kind") or ""
+        photo = b64_photo(body.get("photo"))
+    kind = kind if isinstance(kind, str) else ""
     me = mobile_user.get("username", "")
     serial = clean_text(serial, 40).upper()
     record = next((c for c in complaints_db if c.get("serial") == serial), None)
